@@ -202,8 +202,18 @@ Dependency:
 CalendarRepository is the only component outside Database
 that directly communicates with Database.
 
-The repository method names and parameters need to be
-confirmed by the team.
+The current implementation proposes this repository interface:
+
+- `readCalendar()`: return all stored rooms with their players and
+  room-specific availability.
+- `readPlayer(userID)`: return one player with their availability, or
+  `None` when the player does not exist.
+- `saveCalendar(calendar)`: insert or update a room and save its players.
+- `savePlayer(player, roomId)`: save a player's membership and replace
+  their availability for that room.
+
+The team should confirm these method names and parameters before
+other components depend on the complete interface.
 
 ### 4.6 Database
 
@@ -727,8 +737,8 @@ Assignments 1, 2, and 3.
 
 ### 12.3 Repository Interface
 
-- Confirm CalendarRepository method names.
-- Confirm method parameters and return types.
+- Confirm the proposed method parameters and return types described in
+  section 4.5.
 - Confirm how services request and save data.
 - Confirm how Database provides access to stored data.
 
@@ -743,10 +753,6 @@ Assignments 1, 2, and 3.
 ### 12.5 Matching Rules
 
 - Confirm the exact upcoming week date range.
-- Confirm how multiple equally good matching times
-  are handled.
-- Confirm how overlapping availability from the
-  same player is handled.
 - Confirm how time zones are converted.
 
 ### 12.6 User Access
