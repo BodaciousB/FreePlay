@@ -3,6 +3,19 @@ from datetime import datetime
 from CalendarService import Availability, Room, User
 
 
+class FakeMatchingService:
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+        self.roomIds = []
+
+    def calculateBestTime(self, roomId):
+        self.roomIds.append(roomId)
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
 class TestAvailability(unittest.TestCase):
 
     def setUp(self):
@@ -166,6 +179,48 @@ class TestRoom(unittest.TestCase):
 
     def setUp(self):
         self.room = Room("room-1", "Friday Games", "FRI123")
+
+    def test_create_room_with_matching_service(self):
+        matchingService = FakeMatchingService()
+
+        room = Room("room-1", "Friday Games", "FRI123", matchingService)
+
+        self.assertIs(room.matchingService, matchingService)
+
+    def test_calculate_best_time_passes_room_id_once(self):
+        matchingService = FakeMatchingService()
+        room = Room("room-1", "Friday Games", "FRI123", matchingService)
+
+        room.calculateBestTime()
+
+        self.assertEqual(matchingService.roomIds, ["room-1"])
+
+    def test_calculate_best_time_returns_matching_service_result(self):
+        result = object()
+        matchingService = FakeMatchingService(result=result)
+        room = Room("room-1", "Friday Games", "FRI123", matchingService)
+
+        self.assertIs(room.calculateBestTime(), result)
+
+    def test_calculate_best_time_returns_none_when_service_returns_none(self):
+        matchingService = FakeMatchingService()
+        room = Room("room-1", "Friday Games", "FRI123", matchingService)
+
+        self.assertIsNone(room.calculateBestTime())
+
+    def test_calculate_best_time_without_service_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            self.room.calculateBestTime()
+
+    def test_calculate_best_time_does_not_swallow_service_exception(self):
+        error = RuntimeError("Matching failed")
+        matchingService = FakeMatchingService(error=error)
+        room = Room("room-1", "Friday Games", "FRI123", matchingService)
+
+        with self.assertRaises(RuntimeError) as raised:
+            room.calculateBestTime()
+
+        self.assertIs(raised.exception, error)
 
     def test_create_room_with_empty_members(self):
         self.assertEqual(self.room.roomId, "room-1")
