@@ -1,7 +1,7 @@
 from datetime import datetime
 
 class Availability:
-    def __init__(self, dayOfWeek, startTime, endTime):
+    def __init__(self, dayOfWeek, startTime, endTime, roomId):
         if not isinstance(startTime, datetime) or not isinstance(endTime, datetime):
             raise TypeError("Start time and end time must be datetime objects.")
 
@@ -11,6 +11,7 @@ class Availability:
         self.dayOfWeek = dayOfWeek
         self.startTime = startTime
         self.endTime = endTime
+        self.roomId = roomId
 
     def updateAvailability(self, startTime, endTime):
         if not isinstance(startTime, datetime) or not isinstance(endTime, datetime):

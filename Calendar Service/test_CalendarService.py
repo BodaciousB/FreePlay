@@ -8,12 +8,16 @@ class TestAvailability(unittest.TestCase):
     def setUp(self):
         self.start = datetime(2026, 11, 30, 18, 0)
         self.end = datetime(2026, 11, 30, 21, 0)
-        self.availability = Availability("Monday", self.start, self.end)
+        self.roomId = "room-1"
+        self.availability = Availability("Monday", self.start, self.end, self.roomId)
 
     def test_create_availability(self):
         self.assertEqual(self.availability.dayOfWeek, "Monday")
         self.assertEqual(self.availability.startTime, self.start)
         self.assertEqual(self.availability.endTime, self.end)
+
+    def test_create_availability_stores_room_id(self):
+        self.assertEqual(self.availability.roomId, self.roomId)
 
     def test_update_availability(self):
         newStart = datetime(2026, 11, 30, 19, 0)
@@ -23,13 +27,22 @@ class TestAvailability(unittest.TestCase):
         self.assertEqual(self.availability.startTime, newStart)
         self.assertEqual(self.availability.endTime, newEnd)
 
+    def test_update_availability_does_not_change_room_id(self):
+        originalRoomId = self.availability.roomId
+        newStart = datetime(2026, 11, 30, 19, 0)
+        newEnd = datetime(2026, 11, 30, 22, 0)
+
+        self.availability.updateAvailability(newStart, newEnd)
+
+        self.assertEqual(self.availability.roomId, originalRoomId)
+
     def test_same_start_and_end(self):
         with self.assertRaises(ValueError):
-            Availability("Monday", self.start, self.start)
+            Availability("Monday", self.start, self.start, self.roomId)
 
     def test_invalid_time_range(self):
         with self.assertRaises(ValueError):
-            Availability("Monday", self.end, self.start)
+            Availability("Monday", self.end, self.start, self.roomId)
 
     def test_invalid_update(self):
         with self.assertRaises(ValueError):
@@ -37,11 +50,11 @@ class TestAvailability(unittest.TestCase):
 
     def test_create_availability_rejects_non_datetime_start(self):
         with self.assertRaises(TypeError):
-            Availability("Monday", "18:00", self.end)
+            Availability("Monday", "18:00", self.end, self.roomId)
 
     def test_create_availability_rejects_non_datetime_end(self):
         with self.assertRaises(TypeError):
-            Availability("Monday", self.start, "21:00")
+            Availability("Monday", self.start, "21:00", self.roomId)
 
     def test_update_availability_rejects_non_datetime_start(self):
         with self.assertRaises(TypeError):
@@ -53,7 +66,7 @@ class TestAvailability(unittest.TestCase):
 
     def test_create_availability_rejects_two_strings(self):
         with self.assertRaises(TypeError):
-            Availability("Monday", "18:00", "21:00")
+            Availability("Monday", "18:00", "21:00", self.roomId)
 
     def test_update_availability_rejects_two_strings_and_keeps_original_times(self):
         originalStart = self.availability.startTime
