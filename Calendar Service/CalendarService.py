@@ -35,3 +35,22 @@ class User:
 
     def getAvailability(self):
         return self.availability
+
+
+class Room:
+    def __init__(self, roomId, roomName, roomCode):
+        self.roomId = roomId
+        self.roomName = roomName
+        self.roomCode = roomCode
+        self.members = []
+
+    def addMember(self, user):
+        if not isinstance(user, User):
+            raise TypeError("Room members must be User objects.")
+
+        for member in self.members:
+            if member.userID == user.userID:
+                return False
+
+        self.members.append(user)
+        return True

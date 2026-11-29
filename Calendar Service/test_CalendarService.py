@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from CalendarService import Availability, User
+from CalendarService import Availability, Room, User
 
 
 class TestAvailability(unittest.TestCase):
@@ -95,6 +95,61 @@ class TestUser(unittest.TestCase):
 
     def test_empty_availability(self):
         self.assertEqual(self.user.getAvailability(), [])
+
+
+class TestRoom(unittest.TestCase):
+
+    def setUp(self):
+        self.room = Room("room-1", "Friday Games", "FRI123")
+
+    def test_create_room_with_empty_members(self):
+        self.assertEqual(self.room.roomId, "room-1")
+        self.assertEqual(self.room.roomName, "Friday Games")
+        self.assertEqual(self.room.roomCode, "FRI123")
+        self.assertEqual(self.room.members, [])
+
+    def test_add_first_member(self):
+        user = User(1, "Alex", -7)
+
+        self.assertTrue(self.room.addMember(user))
+        self.assertEqual(self.room.members, [user])
+
+    def test_add_multiple_different_members(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(2, "Sam", 8)
+
+        self.assertTrue(self.room.addMember(firstUser))
+        self.assertTrue(self.room.addMember(secondUser))
+        self.assertEqual(self.room.members, [firstUser, secondUser])
+
+    def test_add_same_member_twice(self):
+        user = User(1, "Alex", -7)
+
+        self.assertTrue(self.room.addMember(user))
+        self.assertFalse(self.room.addMember(user))
+        self.assertEqual(self.room.members, [user])
+
+    def test_add_different_users_with_same_user_id(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(1, "Sam", 8)
+
+        self.assertTrue(self.room.addMember(firstUser))
+        self.assertFalse(self.room.addMember(secondUser))
+        self.assertEqual(self.room.members, [firstUser])
+
+    def test_reject_invalid_inputs_without_changing_members(self):
+        existingUser = User(1, "Alex", -7)
+        self.room.addMember(existingUser)
+
+        for invalidUser in (None, "not a user", 42, object()):
+            with self.subTest(invalidUser=invalidUser):
+                membersBefore = self.room.members.copy()
+
+                with self.assertRaises(TypeError):
+                    self.room.addMember(invalidUser)
+
+                self.assertEqual(self.room.members, membersBefore)
+
 
 if __name__ == "__main__":
     unittest.main()
