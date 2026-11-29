@@ -37,6 +37,12 @@ class User:
     def getAvailability(self):
         return self.availability
 
+    def addAvailability(self, availability):
+        if not isinstance(availability, Availability):
+            raise TypeError("Availability must be an Availability object.")
+
+        self.availability.append(availability)
+
 
 class Room:
     def __init__(self, roomId, roomName, roomCode):
@@ -55,3 +61,19 @@ class Room:
 
         self.members.append(user)
         return True
+
+    def getPlayersWithoutAvailability(self):
+        playersWithoutAvailability = []
+
+        for member in self.members:
+            hasAvailability = False
+
+            for availability in member.getAvailability():
+                if availability.roomId == self.roomId:
+                    hasAvailability = True
+                    break
+
+            if not hasAvailability:
+                playersWithoutAvailability.append(member)
+
+        return playersWithoutAvailability

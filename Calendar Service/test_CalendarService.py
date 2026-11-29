@@ -109,6 +109,58 @@ class TestUser(unittest.TestCase):
     def test_empty_availability(self):
         self.assertEqual(self.user.getAvailability(), [])
 
+    def test_add_one_availability(self):
+        availability = Availability(
+            "Monday",
+            datetime(2026, 11, 30, 18, 0),
+            datetime(2026, 11, 30, 21, 0),
+            "room-1",
+        )
+
+        self.user.addAvailability(availability)
+
+        self.assertEqual(self.user.getAvailability(), [availability])
+
+    def test_add_multiple_availability_entries_preserves_order(self):
+        firstAvailability = Availability(
+            "Monday",
+            datetime(2026, 11, 30, 18, 0),
+            datetime(2026, 11, 30, 21, 0),
+            "room-1",
+        )
+        secondAvailability = Availability(
+            "Tuesday",
+            datetime(2026, 12, 1, 18, 0),
+            datetime(2026, 12, 1, 21, 0),
+            "room-2",
+        )
+
+        self.user.addAvailability(firstAvailability)
+        self.user.addAvailability(secondAvailability)
+
+        self.assertEqual(
+            self.user.getAvailability(),
+            [firstAvailability, secondAvailability],
+        )
+
+    def test_add_availability_rejects_invalid_inputs_without_changing_list(self):
+        existingAvailability = Availability(
+            "Monday",
+            datetime(2026, 11, 30, 18, 0),
+            datetime(2026, 11, 30, 21, 0),
+            "room-1",
+        )
+        self.user.addAvailability(existingAvailability)
+
+        for invalidAvailability in (None, "not an availability", 42, object()):
+            with self.subTest(invalidAvailability=invalidAvailability):
+                availabilityBefore = self.user.getAvailability().copy()
+
+                with self.assertRaises(TypeError):
+                    self.user.addAvailability(invalidAvailability)
+
+                self.assertEqual(self.user.getAvailability(), availabilityBefore)
+
 
 class TestRoom(unittest.TestCase):
 
@@ -162,6 +214,120 @@ class TestRoom(unittest.TestCase):
                     self.room.addMember(invalidUser)
 
                 self.assertEqual(self.room.members, membersBefore)
+
+    def test_get_players_without_availability_returns_empty_for_empty_room(self):
+        self.assertEqual(self.room.getPlayersWithoutAvailability(), [])
+
+    def test_get_players_without_availability_when_none_have_availability(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(2, "Sam", 8)
+        self.room.addMember(firstUser)
+        self.room.addMember(secondUser)
+
+        self.assertEqual(
+            self.room.getPlayersWithoutAvailability(),
+            [firstUser, secondUser],
+        )
+
+    def test_get_players_without_availability_when_all_have_current_room_availability(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(2, "Sam", 8)
+        self.room.addMember(firstUser)
+        self.room.addMember(secondUser)
+        firstUser.addAvailability(
+            Availability(
+                "Monday",
+                datetime(2026, 11, 30, 18, 0),
+                datetime(2026, 11, 30, 21, 0),
+                self.room.roomId,
+            )
+        )
+        secondUser.addAvailability(
+            Availability(
+                "Tuesday",
+                datetime(2026, 12, 1, 18, 0),
+                datetime(2026, 12, 1, 21, 0),
+                self.room.roomId,
+            )
+        )
+
+        self.assertEqual(self.room.getPlayersWithoutAvailability(), [])
+
+    def test_get_players_without_availability_when_some_members_have_availability(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(2, "Sam", 8)
+        self.room.addMember(firstUser)
+        self.room.addMember(secondUser)
+        firstUser.addAvailability(
+            Availability(
+                "Monday",
+                datetime(2026, 11, 30, 18, 0),
+                datetime(2026, 11, 30, 21, 0),
+                self.room.roomId,
+            )
+        )
+
+        self.assertEqual(
+            self.room.getPlayersWithoutAvailability(),
+            [secondUser],
+        )
+
+    def test_get_players_without_availability_includes_other_room_only_entries(self):
+        user = User(1, "Alex", -7)
+        self.room.addMember(user)
+        user.addAvailability(
+            Availability(
+                "Monday",
+                datetime(2026, 11, 30, 18, 0),
+                datetime(2026, 11, 30, 21, 0),
+                "room-2",
+            )
+        )
+
+        self.assertEqual(self.room.getPlayersWithoutAvailability(), [user])
+
+    def test_get_players_with_current_and_other_room_entries_are_not_returned(self):
+        user = User(1, "Alex", -7)
+        self.room.addMember(user)
+        user.addAvailability(
+            Availability(
+                "Monday",
+                datetime(2026, 11, 30, 18, 0),
+                datetime(2026, 11, 30, 21, 0),
+                "room-2",
+            )
+        )
+        user.addAvailability(
+            Availability(
+                "Tuesday",
+                datetime(2026, 12, 1, 18, 0),
+                datetime(2026, 12, 1, 21, 0),
+                self.room.roomId,
+            )
+        )
+
+        self.assertEqual(self.room.getPlayersWithoutAvailability(), [])
+
+    def test_get_players_without_availability_preserves_membership_order(self):
+        firstUser = User(1, "Alex", -7)
+        secondUser = User(2, "Sam", 8)
+        thirdUser = User(3, "Jordan", 1)
+        self.room.addMember(firstUser)
+        self.room.addMember(secondUser)
+        self.room.addMember(thirdUser)
+        secondUser.addAvailability(
+            Availability(
+                "Monday",
+                datetime(2026, 11, 30, 18, 0),
+                datetime(2026, 11, 30, 21, 0),
+                self.room.roomId,
+            )
+        )
+
+        self.assertEqual(
+            self.room.getPlayersWithoutAvailability(),
+            [firstUser, thirdUser],
+        )
 
 
 if __name__ == "__main__":
