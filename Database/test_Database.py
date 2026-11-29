@@ -1,0 +1,527 @@
+import sqlite3
+import unittest
+
+from Database import Database as database_module
+from Database.Database import get_connection
+
+
+class TestGetConnection(unittest.TestCase):
+    def setUp(self):
+        self.connections = []
+
+    def tearDown(self):
+        for connection in self.connections:
+            connection.close()
+
+    def create_connection(self):
+        connection = get_connection(":memory:")
+        self.connections.append(connection)
+        return connection
+
+    def test_returns_sqlite_connection(self):
+        connection = self.create_connection()
+
+        self.assertIsInstance(connection, sqlite3.Connection)
+
+    def test_enables_foreign_keys(self):
+        connection = self.create_connection()
+
+        foreign_keys_enabled = connection.execute(
+            "PRAGMA foreign_keys"
+        ).fetchone()[0]
+
+        self.assertEqual(foreign_keys_enabled, 1)
+
+    def test_enables_foreign_keys_for_every_connection(self):
+        first_connection = self.create_connection()
+        second_connection = self.create_connection()
+
+        first_foreign_keys_enabled = first_connection.execute(
+            "PRAGMA foreign_keys"
+        ).fetchone()[0]
+        second_foreign_keys_enabled = second_connection.execute(
+            "PRAGMA foreign_keys"
+        ).fetchone()[0]
+
+        self.assertEqual(first_foreign_keys_enabled, 1)
+        self.assertEqual(second_foreign_keys_enabled, 1)
+
+    def test_uses_sqlite_row_factory(self):
+        connection = self.create_connection()
+
+        self.assertIs(connection.row_factory, sqlite3.Row)
+
+    def test_query_results_can_be_accessed_by_column_name(self):
+        connection = self.create_connection()
+
+        row = connection.execute(
+            "SELECT 1 AS userID, 'Alice' AS userName"
+        ).fetchone()
+
+        self.assertEqual(row["userID"], 1)
+        self.assertEqual(row["userName"], "Alice")
+
+    def test_in_memory_connections_do_not_share_data(self):
+        first_connection = self.create_connection()
+        second_connection = self.create_connection()
+
+        first_connection.execute(
+            "CREATE TABLE sample (value TEXT NOT NULL)"
+        )
+        first_connection.execute(
+            "INSERT INTO sample (value) VALUES (?)",
+            ("first connection data",),
+        )
+
+        second_connection.execute(
+            "CREATE TABLE sample (value TEXT NOT NULL)"
+        )
+        rows = second_connection.execute(
+            "SELECT value FROM sample"
+        ).fetchall()
+
+        self.assertEqual(rows, [])
+
+
+class TestInitializeDatabase(unittest.TestCase):
+    def setUp(self):
+        self.connection = get_connection(":memory:")
+
+    def tearDown(self):
+        self.connection.close()
+
+    def initialize_database(self):
+        database_module.initialize_database(self.connection)
+
+    def insert_user(self, user_name="Alice", time_zone=0):
+        cursor = self.connection.execute(
+            "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+            (user_name, time_zone),
+        )
+        return cursor.lastrowid
+
+    def insert_room(self, room_id="room-1", room_name="Game Room",
+                    room_code="PLAY1"):
+        self.connection.execute(
+            "INSERT INTO Rooms (roomId, roomName, roomCode) "
+            "VALUES (?, ?, ?)",
+            (room_id, room_name, room_code),
+        )
+        return room_id
+
+    def add_member(self, user_id, room_id):
+        self.connection.execute(
+            "INSERT INTO RoomMembers (userID, roomId) VALUES (?, ?)",
+            (user_id, room_id),
+        )
+
+    def add_availability(
+        self,
+        user_id,
+        room_id,
+        start_time="2026-11-30T01:00:00+00:00",
+        end_time="2026-11-30T02:00:00+00:00",
+        day_of_week="Monday",
+    ):
+        self.connection.execute(
+            "INSERT INTO Availability "
+            "(userID, roomId, dayOfWeek, startTime, endTime) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, room_id, day_of_week, start_time, end_time),
+        )
+
+    def test_creates_all_four_tables(self):
+        self.initialize_database()
+
+        rows = self.connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = ? AND name IN (?, ?, ?, ?)",
+            ("table", "Users", "Rooms", "RoomMembers", "Availability"),
+        ).fetchall()
+        table_names = {row["name"] for row in rows}
+
+        self.assertEqual(
+            table_names,
+            {"Users", "Rooms", "RoomMembers", "Availability"},
+        )
+
+    def test_running_twice_does_not_delete_existing_data(self):
+        self.initialize_database()
+        self.insert_user("Alice")
+
+        self.initialize_database()
+
+        row = self.connection.execute(
+            "SELECT userName FROM Users WHERE userName = ?",
+            ("Alice",),
+        ).fetchone()
+        self.assertEqual(row["userName"], "Alice")
+
+    def test_inserts_valid_users_rooms_memberships_and_availability(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+        self.add_availability(user_id, room_id)
+
+        user_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Users"
+        ).fetchone()[0]
+        room_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Rooms"
+        ).fetchone()[0]
+        member_count = self.connection.execute(
+            "SELECT COUNT(*) FROM RoomMembers"
+        ).fetchone()[0]
+        availability_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Availability"
+        ).fetchone()[0]
+
+        self.assertEqual(user_count, 1)
+        self.assertEqual(room_count, 1)
+        self.assertEqual(member_count, 1)
+        self.assertEqual(availability_count, 1)
+
+    def test_user_can_join_multiple_rooms(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        first_room_id = self.insert_room(
+            room_id="room-1",
+            room_name="First Room",
+            room_code="PLAY1",
+        )
+        second_room_id = self.insert_room(
+            room_id="room-2",
+            room_name="Second Room",
+            room_code="PLAY2",
+        )
+
+        self.add_member(user_id, first_room_id)
+        self.add_member(user_id, second_room_id)
+
+        member_count = self.connection.execute(
+            "SELECT COUNT(*) FROM RoomMembers WHERE userID = ?",
+            (user_id,),
+        ).fetchone()[0]
+        self.assertEqual(member_count, 2)
+
+    def test_user_can_have_multiple_availability_entries(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+
+        self.add_availability(
+            user_id,
+            room_id,
+            "2026-11-30T01:00:00+00:00",
+            "2026-11-30T02:00:00+00:00",
+        )
+        self.add_availability(
+            user_id,
+            room_id,
+            "2026-12-01T01:00:00+00:00",
+            "2026-12-01T02:00:00+00:00",
+            "Tuesday",
+        )
+
+        availability_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Availability "
+            "WHERE userID = ? AND roomId = ?",
+            (user_id, room_id),
+        ).fetchone()[0]
+        self.assertEqual(availability_count, 2)
+
+    def test_duplicate_usernames_and_room_codes_are_rejected(self):
+        self.initialize_database()
+        self.insert_user("Alice")
+        self.insert_room(room_code="PLAY1")
+
+        duplicate_usernames = ("Alice", "ALICE")
+        duplicate_room_codes = ("PLAY1", "play1")
+
+        for user_name in duplicate_usernames:
+            with self.subTest(user_name=user_name):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.connection.execute(
+                        "INSERT INTO Users (userName, timeZone) "
+                        "VALUES (?, ?)",
+                        (user_name, 0),
+                    )
+
+        for room_code in duplicate_room_codes:
+            with self.subTest(room_code=room_code):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.connection.execute(
+                        "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                        "VALUES (?, ?, ?)",
+                        (f"room-{room_code}", "Another Room", room_code),
+                    )
+
+    def test_duplicate_room_membership_is_rejected(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_member(user_id, room_id)
+
+    def test_memberships_require_existing_users_and_rooms(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_member(user_id + 1, room_id)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_member(user_id, "missing-room")
+
+    def test_availability_requires_room_membership(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_availability(user_id, room_id)
+
+    def test_required_fields_reject_null_and_blank_values(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+
+        invalid_rows = [
+            (
+                "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+                (None, 0),
+            ),
+            (
+                "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+                ("", 0),
+            ),
+            (
+                "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+                ("   ", 0),
+            ),
+            (
+                "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+                ("Another User", None),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                (None, "Room", "ROOM1"),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", None, "ROOM2"),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", "", "ROOM2"),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", "   ", "ROOM2"),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", "Room", None),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", "Room", ""),
+            ),
+            (
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                ("room-2", "Room", "   "),
+            ),
+            (
+                "INSERT INTO RoomMembers (userID, roomId) VALUES (?, ?)",
+                (None, room_id),
+            ),
+            (
+                "INSERT INTO RoomMembers (userID, roomId) VALUES (?, ?)",
+                (user_id, None),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (None, room_id, "Monday", "2026-11-30T01:00:00+00:00",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, None, "Monday", "2026-11-30T01:00:00+00:00",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, None, "2026-11-30T01:00:00+00:00",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "", "2026-11-30T01:00:00+00:00",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "   ", "2026-11-30T01:00:00+00:00",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday", None,
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday", "",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday", "   ",
+                 "2026-11-30T02:00:00+00:00"),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday",
+                 "2026-11-30T01:00:00+00:00", None),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday",
+                 "2026-11-30T01:00:00+00:00", ""),
+            ),
+            (
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, "Monday",
+                 "2026-11-30T01:00:00+00:00", "   "),
+            ),
+        ]
+
+        for statement, values in invalid_rows:
+            with self.subTest(statement=statement, values=values):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.connection.execute(statement, values)
+
+    def test_valid_utc_timestamps_are_stored_unchanged(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+        start_time = "2026-11-30T01:00:00+00:00"
+        end_time = "2026-11-30T02:00:00+00:00"
+
+        self.add_availability(
+            user_id,
+            room_id,
+            start_time,
+            end_time,
+        )
+
+        row = self.connection.execute(
+            "SELECT startTime, endTime FROM Availability "
+            "WHERE userID = ? AND roomId = ?",
+            (user_id, room_id),
+        ).fetchone()
+        self.assertEqual(row["startTime"], start_time)
+        self.assertEqual(row["endTime"], end_time)
+
+    def test_equal_and_reversed_time_ranges_are_rejected(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+        invalid_ranges = [
+            ("2026-11-30T01:00:00+00:00", "2026-11-30T01:00:00+00:00"),
+            ("2026-11-30T02:00:00+00:00", "2026-11-30T01:00:00+00:00"),
+        ]
+
+        for start_time, end_time in invalid_ranges:
+            with self.subTest(start_time=start_time, end_time=end_time):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.add_availability(
+                        user_id,
+                        room_id,
+                        start_time,
+                        end_time,
+                    )
+
+    def test_deleting_referenced_user_or_room_is_rejected(self):
+        self.initialize_database()
+        user_id = self.insert_user()
+        room_id = self.insert_room()
+        self.add_member(user_id, room_id)
+        self.add_availability(user_id, room_id)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "DELETE FROM Users WHERE userID = ?",
+                (user_id,),
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "DELETE FROM Rooms WHERE roomId = ?",
+                (room_id,),
+            )
+
+        user_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Users WHERE userID = ?",
+            (user_id,),
+        ).fetchone()[0]
+        room_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Rooms WHERE roomId = ?",
+            (room_id,),
+        ).fetchone()[0]
+        member_count = self.connection.execute(
+            "SELECT COUNT(*) FROM RoomMembers "
+            "WHERE userID = ? AND roomId = ?",
+            (user_id, room_id),
+        ).fetchone()[0]
+        availability_count = self.connection.execute(
+            "SELECT COUNT(*) FROM Availability "
+            "WHERE userID = ? AND roomId = ?",
+            (user_id, room_id),
+        ).fetchone()[0]
+
+        self.assertEqual(user_count, 1)
+        self.assertEqual(room_count, 1)
+        self.assertEqual(member_count, 1)
+        self.assertEqual(availability_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
