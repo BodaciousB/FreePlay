@@ -11,7 +11,7 @@ class CalendarRepository:
                 from Database import Database
                 database = Database()
             except (ImportError, AttributeError):
-                from . import Database
+                from Database import Database
                 database = Database.Database()
 
         self.database = database
