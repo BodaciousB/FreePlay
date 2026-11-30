@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -16,9 +17,11 @@ class FakeCalendarRepository:
         self.available_times = available_times or {}
         self.error = error
         self.call_count = 0
+        self.room_ids = []
 
-    def get_available_times(self):
+    def get_available_times(self, room_id):
         self.call_count += 1
+        self.room_ids.append(room_id)
         if self.error is not None:
             raise self.error
         return self.available_times
@@ -44,57 +47,120 @@ class TestMatchResult(unittest.TestCase):
 
 
 class TestMatchingService(unittest.TestCase):
-    def test_finds_time_shared_by_the_most_players(self):
+    def test_returns_the_actual_overlap_range(self):
         repository = FakeCalendarRepository(
             {
-                "player-1": ["18:00", "19:00"],
-                "player-2": ["19:00"],
-                "player-3": ["19:00", "20:00"],
+                "player-1": [
+                    (datetime(2026, 11, 30, 18), datetime(2026, 11, 30, 21))
+                ],
+                "player-2": [
+                    (datetime(2026, 11, 30, 19), datetime(2026, 11, 30, 22))
+                ],
             }
         )
         service = MatchingService(repository)
 
-        result = service.find_match()
+        result = service.find_match("room-1")
 
-        self.assertEqual(result.best_start_time, "19:00")
-        self.assertEqual(result.best_end_time, "19:00")
-        self.assertEqual(result.get_available_player_count(), 3)
+        self.assertEqual(result.best_start_time, datetime(2026, 11, 30, 19))
+        self.assertEqual(result.best_end_time, datetime(2026, 11, 30, 21))
+        self.assertEqual(result.get_available_player_count(), 2)
         self.assertEqual(repository.call_count, 1)
+        self.assertEqual(repository.room_ids, ["room-1"])
 
-    def test_counts_a_player_only_once_for_duplicate_times(self):
+    def test_prefers_the_range_with_the_most_players(self):
         repository = FakeCalendarRepository(
             {
-                "player-1": ["18:00", "18:00", "19:00"],
-                "player-2": ["19:00"],
+                "player-1": [
+                    (datetime(2026, 11, 30, 18), datetime(2026, 11, 30, 22))
+                ],
+                "player-2": [
+                    (datetime(2026, 11, 30, 19), datetime(2026, 11, 30, 21))
+                ],
+                "player-3": [
+                    (datetime(2026, 11, 30, 20), datetime(2026, 11, 30, 23))
+                ],
             }
         )
         service = MatchingService(repository)
 
-        result = service.find_match()
+        result = service.find_match("room-1")
 
-        self.assertEqual(result.best_start_time, "19:00")
+        self.assertEqual(result.best_start_time, datetime(2026, 11, 30, 20))
+        self.assertEqual(result.best_end_time, datetime(2026, 11, 30, 21))
+        self.assertEqual(result.get_available_player_count(), 3)
+
+    def test_prefers_the_longest_range_when_player_counts_tie(self):
+        repository = FakeCalendarRepository(
+            {
+                "player-1": [
+                    (datetime(2026, 11, 30, 18), datetime(2026, 11, 30, 19)),
+                    (datetime(2026, 11, 30, 20), datetime(2026, 11, 30, 22)),
+                ],
+                "player-2": [
+                    (datetime(2026, 11, 30, 18), datetime(2026, 11, 30, 19)),
+                    (datetime(2026, 11, 30, 20), datetime(2026, 11, 30, 22)),
+                ],
+            }
+        )
+        service = MatchingService(repository)
+
+        result = service.find_match("room-1")
+
+        self.assertEqual(result.best_start_time, datetime(2026, 11, 30, 20))
+        self.assertEqual(result.best_end_time, datetime(2026, 11, 30, 22))
         self.assertEqual(result.get_available_player_count(), 2)
 
-    def test_finds_overlapping_times_across_players(self):
+    def test_parses_iso_8601_availability_boundaries(self):
         repository = FakeCalendarRepository(
             {
-                "player-1": ["18:00", "19:00", "20:00"],
-                "player-2": ["19:00", "20:00", "21:00"],
+                "player-1": [
+                    ("2026-11-30T18:00:00+00:00", "2026-11-30T20:00:00+00:00")
+                ],
+                "player-2": [
+                    ("2026-11-30T19:00:00+00:00", "2026-11-30T21:00:00+00:00")
+                ],
             }
         )
         service = MatchingService(repository)
 
-        result = service.find_match()
+        result = service.find_match("room-1")
 
-        self.assertIn(result.best_start_time, ["19:00", "20:00"])
-        self.assertEqual(result.best_end_time, result.best_start_time)
+        self.assertEqual(
+            result.best_start_time,
+            datetime.fromisoformat("2026-11-30T19:00:00+00:00"),
+        )
+        self.assertEqual(
+            result.best_end_time,
+            datetime.fromisoformat("2026-11-30T20:00:00+00:00"),
+        )
+        self.assertEqual(result.get_available_player_count(), 2)
+
+    def test_overlapping_ranges_for_one_player_are_counted_once(self):
+        repository = FakeCalendarRepository(
+            {
+                "player-1": [
+                    (datetime(2026, 11, 30, 18), datetime(2026, 11, 30, 21)),
+                    (datetime(2026, 11, 30, 19), datetime(2026, 11, 30, 20)),
+                ],
+                "player-2": [
+                    (datetime(2026, 11, 30, 19), datetime(2026, 11, 30, 22))
+                ],
+            }
+        )
+        service = MatchingService(repository)
+
+        result = service.find_match("room-1")
+
+        self.assertEqual(result.best_start_time, datetime(2026, 11, 30, 19))
+        self.assertEqual(result.best_end_time, datetime(2026, 11, 30, 21))
         self.assertEqual(result.get_available_player_count(), 2)
 
 
     def test_returns_empty_match_when_there_are_no_available_times(self):
         service = MatchingService(FakeCalendarRepository({"player-1": []}))
 
-        result = service.find_match()
+        result = service.find_match("room-1")
 
         self.assertIsNone(result.best_start_time)
         self.assertIsNone(result.best_end_time)
@@ -106,7 +172,7 @@ class TestMatchingService(unittest.TestCase):
         service = MatchingService(repository)
 
         with self.assertRaises(RuntimeError) as raised:
-            service.find_match()
+            service.find_match("room-1")
 
         self.assertIs(raised.exception, error)
         self.assertEqual(repository.call_count, 1)
