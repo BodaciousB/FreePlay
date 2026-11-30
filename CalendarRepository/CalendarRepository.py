@@ -43,3 +43,7 @@ class CalendarRepository:
 
     def save_player_data(self, player, *args, **kwargs):
         return self.save_player(player, *args, **kwargs)
+
+    def get_available_times(self, *args, **kwargs):
+        """Return a mapping of player identifiers to their available times."""
+        return self.database.get_available_times(*args, **kwargs)

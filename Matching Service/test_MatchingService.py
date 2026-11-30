@@ -75,6 +75,22 @@ class TestMatchingService(unittest.TestCase):
         self.assertEqual(result.best_start_time, "19:00")
         self.assertEqual(result.get_available_player_count(), 2)
 
+    def test_finds_overlapping_times_across_players(self):
+        repository = FakeCalendarRepository(
+            {
+                "player-1": ["18:00", "19:00", "20:00"],
+                "player-2": ["19:00", "20:00", "21:00"],
+            }
+        )
+        service = MatchingService(repository)
+
+        result = service.find_match()
+
+        self.assertIn(result.best_start_time, ["19:00", "20:00"])
+        self.assertEqual(result.best_end_time, result.best_start_time)
+        self.assertEqual(result.get_available_player_count(), 2)
+
+
     def test_returns_empty_match_when_there_are_no_available_times(self):
         service = MatchingService(FakeCalendarRepository({"player-1": []}))
 
