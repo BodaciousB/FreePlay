@@ -8,5 +8,23 @@
 <body>
     <h1>Rooms</h1>
     <p>Welcome, {{ userName }}.</p>
+
+    {% if error_message %}
+    <p>{{ error_message }}</p>
+    {% endif %}
+
+    <h2>Create Room</h2>
+    <form action="/rooms/create" method="post">
+        <label for="room_name">Room name</label>
+        <input id="room_name" name="room_name" type="text">
+        <button type="submit">Create Room</button>
+    </form>
+
+    <h2>Join Room</h2>
+    <form action="/rooms/join" method="post">
+        <label for="room_code">Room code</label>
+        <input id="room_code" name="room_code" type="text">
+        <button type="submit">Join Room</button>
+    </form>
 </body>
 </html>

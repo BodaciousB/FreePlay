@@ -1,6 +1,14 @@
 import os
 
-from flask import Flask, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 
 def create_app(calendar_service=None, secret_key=None):
@@ -45,7 +53,88 @@ def create_app(calendar_service=None, secret_key=None):
         if "userID" not in session or "userName" not in session:
             return redirect(url_for("home"))
 
-        return render_template("rooms.html", userName=session["userName"])
+        return render_template(
+            "rooms.html",
+            userName=session["userName"],
+        )
+
+    @app.route("/rooms/create", methods=["POST"])
+    def create_room():
+        if "userID" not in session or "userName" not in session:
+            return redirect(url_for("home"))
+
+        roomName = request.form.get("room_name", "").strip()
+        if not roomName:
+            return render_template(
+                "rooms.html",
+                userName=session["userName"],
+                error_message="Please enter a room name.",
+            ), 400
+
+        if calendar_service is None:
+            return render_template(
+                "rooms.html",
+                userName=session["userName"],
+                error_message="Calendar service is not configured.",
+            ), 503
+
+        room = calendar_service.createRoom(session["userID"], roomName)
+        return redirect(
+            url_for("shared_calendar", room_code=room.roomCode)
+        )
+
+    @app.route("/rooms/join", methods=["POST"])
+    def join_room():
+        if "userID" not in session or "userName" not in session:
+            return redirect(url_for("home"))
+
+        roomCode = request.form.get("room_code", "").strip()
+        if not roomCode:
+            return render_template(
+                "rooms.html",
+                userName=session["userName"],
+                error_message="Please enter a room code.",
+            ), 400
+
+        if calendar_service is None:
+            return render_template(
+                "rooms.html",
+                userName=session["userName"],
+                error_message="Calendar service is not configured.",
+            ), 503
+
+        room = calendar_service.joinRoom(session["userID"], roomCode)
+        if room is None:
+            return render_template(
+                "rooms.html",
+                userName=session["userName"],
+                error_message="Room code not found.",
+            ), 404
+
+        return redirect(
+            url_for("shared_calendar", room_code=room.roomCode)
+        )
+
+    @app.route("/rooms/<room_code>")
+    def shared_calendar(room_code):
+        if "userID" not in session or "userName" not in session:
+            return redirect(url_for("home"))
+
+        if calendar_service is None:
+            abort(503, description="Calendar service is not configured.")
+
+        room = calendar_service.getRoomForMember(
+            session["userID"],
+            room_code,
+        )
+        if room is None:
+            abort(404)
+
+        return render_template(
+            "shared_calendar.html",
+            roomName=room.roomName,
+            roomCode=room.roomCode,
+        )
 
     return app
 
