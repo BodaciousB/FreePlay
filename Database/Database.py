@@ -1,4 +1,5 @@
 import sqlite3
+import uuid
 from pathlib import Path
 
 
@@ -117,6 +118,51 @@ class Database:
             raise
 
         return cursor.lastrowid
+
+    def get_room(self, room_id=None, *, room_code=None):
+        if (room_id is None) == (room_code is None):
+            raise ValueError("Provide exactly one of room_id or room_code.")
+
+        if room_id is not None:
+            row = self.connection.execute(
+                "SELECT roomId, roomName, roomCode FROM Rooms "
+                "WHERE roomId = ?",
+                (room_id,),
+            ).fetchone()
+        else:
+            row = self.connection.execute(
+                "SELECT roomId, roomName, roomCode FROM Rooms "
+                "WHERE roomCode = ?",
+                (room_code,),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "roomId": row["roomId"],
+            "roomName": row["roomName"],
+            "roomCode": row["roomCode"],
+        }
+
+    def save_room(self, room_name, room_code, *, room_id=None):
+        if room_id is None:
+            room_id = str(uuid.uuid4())
+        elif not room_id.strip():
+            raise ValueError("room_id cannot be empty or whitespace.")
+
+        try:
+            self.connection.execute(
+                "INSERT INTO Rooms (roomId, roomName, roomCode) "
+                "VALUES (?, ?, ?)",
+                (room_id, room_name, room_code),
+            )
+            self.connection.commit()
+        except sqlite3.Error:
+            self.connection.rollback()
+            raise
+
+        return room_id
 
     def close(self):
         self.connection.close()

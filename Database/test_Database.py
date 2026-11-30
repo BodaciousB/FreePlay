@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 
 from Database import Database as database_module
 from Database.Database import get_connection
@@ -743,6 +744,183 @@ class TestUserCRUD(unittest.TestCase):
                         "userID": user_id,
                         "userName": "Taylor",
                         "timeZone": 2,
+                    },
+                )
+            finally:
+                reopened_database.close()
+
+
+class TestRoomCRUD(unittest.TestCase):
+    def setUp(self):
+        self.database = database_module(db_path=":memory:")
+
+    def tearDown(self):
+        self.database.close()
+
+    def test_generated_room_ids_are_valid_unique_uuids(self):
+        first_id = self.database.save_room("Friday Games", "FRIDAY1")
+        second_id = self.database.save_room("Saturday Games", "SATURDAY1")
+
+        uuid.UUID(first_id)
+        uuid.UUID(second_id)
+        self.assertNotEqual(first_id, second_id)
+        self.assertEqual(
+            self.database.get_room(room_id=first_id),
+            {
+                "roomId": first_id,
+                "roomName": "Friday Games",
+                "roomCode": "FRIDAY1",
+            },
+        )
+
+    def test_explicit_room_id_is_preserved(self):
+        room_id = self.database.save_room(
+            "Game Night",
+            "GAMENIGHT",
+            room_id="room-custom",
+        )
+
+        self.assertEqual(room_id, "room-custom")
+        self.assertEqual(
+            self.database.get_room(room_code="GAMENIGHT"),
+            {
+                "roomId": "room-custom",
+                "roomName": "Game Night",
+                "roomCode": "GAMENIGHT",
+            },
+        )
+
+    def test_get_room_returns_none_for_missing_room(self):
+        self.assertIsNone(self.database.get_room(room_id="missing-room"))
+        self.assertIsNone(self.database.get_room(room_code="MISSING"))
+
+    def test_get_room_requires_exactly_one_lookup_argument(self):
+        with self.assertRaises(ValueError):
+            self.database.get_room()
+
+        with self.assertRaises(ValueError):
+            self.database.get_room(room_id="room-1", room_code="ROOM1")
+
+    def test_room_code_lookup_is_case_insensitive(self):
+        room_id = self.database.save_room("Game Night", "Play42")
+
+        self.assertEqual(
+            self.database.get_room(room_code="pLaY42"),
+            {
+                "roomId": room_id,
+                "roomName": "Game Night",
+                "roomCode": "Play42",
+            },
+        )
+
+    def test_duplicate_room_ids_and_codes_are_rejected_without_overwriting(self):
+        room_id = self.database.save_room(
+            "Original Room",
+            "ORIGINAL",
+            room_id="room-original",
+        )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_room(
+                "Different Room",
+                "DIFFERENT",
+                room_id=room_id,
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_room(
+                "Different Room",
+                "ORIGINAL",
+                room_id="room-different",
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_room(
+                "Different Room",
+                "original",
+                room_id="room-case-duplicate",
+            )
+
+        self.assertEqual(
+            self.database.get_room(room_id=room_id),
+            {
+                "roomId": room_id,
+                "roomName": "Original Room",
+                "roomCode": "ORIGINAL",
+            },
+        )
+
+    def test_blank_room_names_and_codes_are_rejected(self):
+        invalid_rooms = (
+            ("", "ROOM1"),
+            ("   ", "ROOM2"),
+            ("Game Room", ""),
+            ("Game Room", "   "),
+        )
+
+        for room_name, room_code in invalid_rooms:
+            with self.subTest(room_name=room_name, room_code=room_code):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.database.save_room(room_name, room_code)
+
+    def test_empty_and_whitespace_room_ids_are_rejected(self):
+        for room_id in ("", " ", "   "):
+            with self.subTest(room_id=room_id):
+                with self.assertRaises(ValueError):
+                    self.database.save_room(
+                        "Game Room",
+                        f"ROOM-{len(room_id)}",
+                        room_id=room_id,
+                    )
+
+    def test_sql_injection_shaped_room_values_are_literal_data(self):
+        room_name = "Friday'); DROP TABLE Rooms; --"
+        room_code = "PLAY'); DROP TABLE Rooms; --"
+        room_id = self.database.save_room(room_name, room_code)
+
+        self.assertEqual(
+            self.database.get_room(room_id=room_id),
+            {
+                "roomId": room_id,
+                "roomName": room_name,
+                "roomCode": room_code,
+            },
+        )
+        table = self.database.connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = ? AND name = ?",
+            ("table", "Rooms"),
+        ).fetchone()
+        self.assertEqual(table["name"], "Rooms")
+
+    def test_database_remains_usable_after_failed_room_insert(self):
+        self.database.save_room("Original Room", "ORIGINAL")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_room("Duplicate Room", "ORIGINAL")
+
+        room_id = self.database.save_room("Another Room", "ANOTHER")
+        self.assertEqual(
+            self.database.get_room(room_id=room_id)["roomName"],
+            "Another Room",
+        )
+
+    def test_room_persists_after_reopening_temporary_database(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "rooms.db"
+            database = database_module(db_path=db_path)
+            try:
+                room_id = database.save_room("Game Night", "GAMENIGHT")
+            finally:
+                database.close()
+
+            reopened_database = database_module(db_path=db_path)
+            try:
+                self.assertEqual(
+                    reopened_database.get_room(room_id=room_id),
+                    {
+                        "roomId": room_id,
+                        "roomName": "Game Night",
+                        "roomCode": "GAMENIGHT",
                     },
                 )
             finally:
