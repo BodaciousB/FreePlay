@@ -7,6 +7,9 @@
 </head>
 <body>
     <h1>FreePlay</h1>
+    {% if error_message %}
+    <p>{{ error_message }}</p>
+    {% endif %}
     <form method="post">
         <label for="username">Username</label>
         <input id="username" name="username" type="text">
