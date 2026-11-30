@@ -68,6 +68,17 @@ class TestCalendarRepository(unittest.TestCase):
         self.assertIs(actual, result)
         self.database.save_player.assert_called_once_with(player, replace=True)
 
+    def test_get_available_times_forwards_room_id(self):
+        result = {
+            "player-1": [("2026-11-30T18:00:00+00:00", "2026-11-30T20:00:00+00:00")]
+        }
+        self.database.get_available_times.return_value = result
+
+        actual = self.repository.get_available_times("room-1")
+
+        self.assertIs(actual, result)
+        self.database.get_available_times.assert_called_once_with("room-1")
+
     def test_data_aliases_delegate_to_the_primary_methods(self):
         calendar = object()
         player = object()
