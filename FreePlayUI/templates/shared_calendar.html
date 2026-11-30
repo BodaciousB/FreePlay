@@ -4,103 +4,120 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ roomName }} - FreePlay</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <h1>{{ roomName }}</h1>
-    <p>Room code: {{ roomCode }}</p>
-    <a href="{{ url_for('rooms') }}">Back to rooms</a>
-    <form action="{{ url_for('logout') }}" method="post">
-        <button type="submit">Log out</button>
-    </form>
+    <main class="content">
+        <h1>{{ roomName }}</h1>
+        <p>Room code: {{ roomCode }}</p>
+        <a href="{{ url_for('rooms') }}">Back to rooms</a>
+        <form action="{{ url_for('logout') }}" method="post">
+            <button type="submit">Log out</button>
+        </form>
+        {% if error_message %}
+        <p role="alert">{{ error_message }}</p>
+        {% endif %}
 
-    {% if error_message %}
-    <p role="alert">{{ error_message }}</p>
-    {% endif %}
+        <h2>Best time to play</h2>
+        {% if has_availability and match_result.best_start_time and match_result.best_end_time %}
+        <section class="best-time">
+            <p>
+                Best start:
+                <time class="local-time"
+                      datetime="{{ match_result.best_start_time.isoformat() }}">{{ match_result.best_start_time.isoformat() }}</time>
+            </p>
+            <p>
+                Best end:
+                <time class="local-time"
+                      datetime="{{ match_result.best_end_time.isoformat() }}">{{ match_result.best_end_time.isoformat() }}</time>
+            </p>
+            <p>{{ match_result.get_available_player_count() }} player{% if match_result.get_available_player_count() != 1 %}s{% endif %} available.</p>
+            <p>
+                Shared window:
+                <span class="local-range"
+                      data-start="{{ match_result.best_start_time.isoformat() }}"
+                      data-end="{{ match_result.best_end_time.isoformat() }}">{{ match_result.get_best_time() }}</span>
+            </p>
+        </section>
+        {% else %}
+        <p>No availability has been entered yet, so there is no best time to show.</p>
+        {% endif %}
 
-    <h2>Best time to play</h2>
-    {% if has_availability and match_result.best_start_time and match_result.best_end_time %}
-    <p>
-        Best start:
-        <time class="local-time"
-              datetime="{{ match_result.best_start_time.isoformat() }}">{{ match_result.best_start_time.isoformat() }}</time>
-    </p>
-    <p>
-        Best end:
-        <time class="local-time"
-              datetime="{{ match_result.best_end_time.isoformat() }}">{{ match_result.best_end_time.isoformat() }}</time>
-    </p>
-    <p>{{ match_result.get_available_player_count() }} player{% if match_result.get_available_player_count() != 1 %}s{% endif %} available.</p>
-    <p>
-        Best shared window:
-        <span class="local-range"
-              data-start="{{ match_result.best_start_time.isoformat() }}"
-              data-end="{{ match_result.best_end_time.isoformat() }}">{{ match_result.get_best_time() }}</span>
-    </p>
-    {% else %}
-    <p>No availability has been entered yet, so there is no best time to show.</p>
-    {% endif %}
+        <h2>Room members and availability</h2>
+        {% if room.members %}
+        <ul>
+            {% for member in room.members %}
+            <li>
+                <strong>{{ member.userName }}</strong>
+                {% if member.getAvailability() %}
+                <ul>
+                    {% for availability in member.getAvailability() %}
+                    <li>
+                        {{ availability.dayOfWeek }}:
+                        <time class="local-time"
+                              datetime="{{ availability.startTime.isoformat() }}">{{ availability.startTime.isoformat() }}</time>
+                        to
+                        <time class="local-time"
+                              datetime="{{ availability.endTime.isoformat() }}">{{ availability.endTime.isoformat() }}</time>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <span>Has not entered availability.</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p>This room has no members yet.</p>
+        {% endif %}
 
-    <h2>Room members and availability</h2>
-    {% if room.members %}
-    <ul>
-        {% for member in room.members %}
-        <li>
-            <strong>{{ member.userName }}</strong>
-            {% if member.getAvailability() %}
+        <h2>Missing availability</h2>
+        {% if missing_players %}
+        <div class="warning">
+            <p>These players have not entered their availability:</p>
             <ul>
-                {% for availability in member.getAvailability() %}
-                <li>
-                    {{ availability.dayOfWeek }}:
-                    <time class="local-time"
-                          datetime="{{ availability.startTime.isoformat() }}">{{ availability.startTime.isoformat() }}</time>
-                    to
-                    <time class="local-time"
-                          datetime="{{ availability.endTime.isoformat() }}">{{ availability.endTime.isoformat() }}</time>
-                </li>
+                {% for member in missing_players %}
+                <li>{{ member.userName }}</li>
                 {% endfor %}
             </ul>
-            {% else %}
-            <span>Has not entered availability.</span>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    {% else %}
-    <p>This room has no members yet.</p>
-    {% endif %}
+        </div>
+        {% else %}
+        <p>All room members have entered availability.</p>
+        {% endif %}
 
-    <h2>Missing availability</h2>
-    {% if missing_players %}
-    <ul>
-        {% for member in missing_players %}
-        <li>{{ member.userName }}</li>
-        {% endfor %}
-    </ul>
-    {% else %}
-    <p>All room members have entered availability.</p>
-    {% endif %}
-
-    <h2>Enter availability for the next seven days</h2>
-    <p>Times are entered in your browser's local time.</p>
-    <form id="availability-form"
-          action="{{ url_for('save_availability', room_code=roomCode) }}"
-          method="post">
-        <label for="start_time">Start</label>
-        <input id="start_time" name="start_time" type="datetime-local" required>
-        <label for="end_time">End</label>
-        <input id="end_time" name="end_time" type="datetime-local" required>
-        <input id="start_timezone_offset"
-               name="start_timezone_offset" type="hidden">
-        <input id="end_timezone_offset"
-               name="end_timezone_offset" type="hidden">
-        <button type="submit">Save availability</button>
-    </form>
+        <h2>Enter availability for the next seven days</h2>
+        <p>Times are entered in your browser's local time.</p>
+        <form id="availability-form"
+              action="{{ url_for('save_availability', room_code=roomCode) }}"
+              method="post">
+            <label for="start_time">Start</label>
+            <input id="start_time" name="start_time" type="datetime-local" required>
+            <label for="end_time">End</label>
+            <input id="end_time" name="end_time" type="datetime-local" required>
+            <input id="start_timezone_offset"
+                   name="start_timezone_offset" type="hidden">
+            <input id="end_timezone_offset"
+                   name="end_timezone_offset" type="hidden">
+            <button type="submit">Save availability</button>
+        </form>
+    </main>
 
     <script>
+        const englishTimeOptions = {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+        };
         document.querySelectorAll(".local-time").forEach((element) => {
             const localTime = new Date(element.dateTime);
             if (!Number.isNaN(localTime.getTime())) {
-                element.textContent = localTime.toLocaleString();
+                element.textContent = localTime.toLocaleString(
+                    "en-US",
+                    englishTimeOptions,
+                );
             }
         });
         document.querySelectorAll(".local-range").forEach((element) => {
@@ -108,7 +125,7 @@
             const end = new Date(element.dataset.end);
             if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
                 element.textContent =
-                    `${start.toLocaleString()} - ${end.toLocaleString()}`;
+                    `${start.toLocaleString("en-US", englishTimeOptions)} - ${end.toLocaleString("en-US", englishTimeOptions)}`;
             }
         });
 
