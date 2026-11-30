@@ -45,11 +45,18 @@ class User:
 
 
 class Room:
-    def __init__(self, roomId, roomName, roomCode):
+    def __init__(self, roomId, roomName, roomCode, matchingService=None):
         self.roomId = roomId
         self.roomName = roomName
         self.roomCode = roomCode
+        self.matchingService = matchingService
         self.members = []
+
+    def calculateBestTime(self):
+        if self.matchingService is None:
+            raise ValueError("MatchingService is not configured.")
+
+        return self.matchingService.calculateBestTime(self.roomId)
 
     def addMember(self, user):
         if not isinstance(user, User):
