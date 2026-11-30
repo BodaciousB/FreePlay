@@ -1,10 +1,14 @@
 import os
+import tempfile
 import unittest
 from html.parser import HTMLParser
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 from flask import Flask
 
+from Database.Database import Database
 from FreePlayUI.FreePlayUI import create_app
 
 
@@ -37,6 +41,25 @@ class FakeRoom:
         self.roomId = roomId
         self.roomName = roomName
         self.roomCode = roomCode
+        self.members = []
+
+    def calculateBestTime(self):
+        return FakeMatchResult()
+
+    def getPlayersWithoutAvailability(self):
+        return []
+
+
+class FakeMatchResult:
+    best_start_time = None
+    best_end_time = None
+    available_player_count = 0
+
+    def get_best_time(self):
+        return ""
+
+    def get_available_player_count(self):
+        return 0
 
 
 class FakeCalendarService:
@@ -168,6 +191,15 @@ class TestFreePlayUI(unittest.TestCase):
         with client.session_transaction() as session:
             self.assertEqual(session["userID"], 42)
             self.assertEqual(session["userName"], "Alex")
+
+    def test_logout_clears_session_and_redirects_home(self):
+        _, client = self.make_authenticated_client(FakeCalendarService())
+
+        response = client.post("/logout")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/")
+        self.assertEqual(client.get("/rooms").location, "/")
 
     def test_unauthenticated_user_is_redirected_from_rooms(self):
         _, client = self.make_test_client()
@@ -445,6 +477,125 @@ class TestFreePlayUI(unittest.TestCase):
                     response = client.get(path)
 
                 self.assertEqual(response.status_code, 503)
+
+
+class TestFreePlayUIIntegration(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.database_path = Path(self.temp_dir.name) / "freeplay.db"
+        self.app = create_app(secret_key="test-secret")
+        self.app.config.update(
+            TESTING=True,
+            DATABASE_PATH=self.database_path,
+        )
+        self.first_client = self.app.test_client()
+        self.second_client = self.app.test_client()
+
+    @staticmethod
+    def availability_form(start_time, end_time, timezone_offset=300):
+        return {
+            "start_time": start_time.isoformat(timespec="minutes"),
+            "end_time": end_time.isoformat(timespec="minutes"),
+            "start_timezone_offset": str(timezone_offset),
+            "end_timezone_offset": str(timezone_offset),
+        }
+
+    def test_real_login_join_availability_and_matching_flow(self):
+        self.first_client.post("/", data={"username": "Alex"})
+        room_response = self.first_client.post(
+            "/rooms/create",
+            data={"room_name": "Game Night"},
+        )
+        self.assertEqual(room_response.status_code, 302)
+        room_url = room_response.location
+        room_code = room_url.rsplit("/", 1)[1]
+
+        self.second_client.post("/", data={"username": "Sam"})
+        join_response = self.second_client.post(
+            "/rooms/join",
+            data={"room_code": room_code},
+        )
+        self.assertEqual(join_response.status_code, 302)
+
+        room_page = self.first_client.get(room_url)
+        self.assertIn(b"No availability has been entered yet", room_page.data)
+
+        local_now = datetime.now(timezone.utc) - timedelta(hours=5)
+        first_start = (
+            local_now.replace(
+                hour=18,
+                minute=0,
+                second=0,
+                microsecond=0,
+                tzinfo=None,
+            )
+            + timedelta(days=1)
+        )
+        first_end = first_start + timedelta(hours=2)
+        second_start = first_start + timedelta(hours=1)
+        second_end = second_start + timedelta(hours=2)
+
+        first_save = self.first_client.post(
+            f"{room_url}/availability",
+            data=self.availability_form(first_start, first_end),
+        )
+        self.assertEqual(first_save.status_code, 302)
+
+        room_page = self.first_client.get(room_url)
+        self.assertIn(b"Alex", room_page.data)
+        self.assertIn(b"Sam", room_page.data)
+        self.assertIn(b"Missing availability", room_page.data)
+        self.assertIn(b"Has not entered availability", room_page.data)
+
+        second_save = self.second_client.post(
+            f"{room_url}/availability",
+            data=self.availability_form(second_start, second_end),
+        )
+        self.assertEqual(second_save.status_code, 302)
+
+        room_page = self.first_client.get(room_url)
+        self.assertIn(b"2 players available", room_page.data)
+        self.assertIn(b"Best start", room_page.data)
+        self.assertIn(b"Best end", room_page.data)
+        self.assertIn(
+            b"All room members have entered availability",
+            room_page.data,
+        )
+
+        database = Database(db_path=self.database_path)
+        try:
+            room = database.get_room(room_code=room_code)
+            availability = database.get_availability(
+                database.get_user(user_name="Alex")["userID"],
+                room["roomId"],
+            )[0]
+            expected_start = (
+                first_start + timedelta(hours=5)
+            ).replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+            self.assertEqual(availability["startTime"], expected_start)
+        finally:
+            database.close()
+
+    def test_exception_flow_closes_request_scoped_database(self):
+        close_database = Database.close
+        with (
+            patch.object(
+                Database,
+                "get_user",
+                side_effect=RuntimeError("database failure"),
+            ),
+            patch.object(
+                Database,
+                "close",
+                autospec=True,
+                side_effect=lambda database: close_database(database),
+            ) as close,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "database failure"):
+                self.first_client.post("/", data={"username": "Alex"})
+
+        close.assert_called_once()
 
 
 if __name__ == "__main__":

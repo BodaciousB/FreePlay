@@ -8,6 +8,9 @@
 <body>
     <h1>Rooms</h1>
     <p>Welcome, {{ userName }}.</p>
+    <form action="{{ url_for('logout') }}" method="post">
+        <button type="submit">Log out</button>
+    </form>
 
     {% if error_message %}
     <p>{{ error_message }}</p>
