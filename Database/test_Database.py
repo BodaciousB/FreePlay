@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from datetime import datetime
 
 from Database import Database as database_module
 from Database.Database import get_connection
@@ -748,6 +749,99 @@ class TestUserCRUD(unittest.TestCase):
                 )
             finally:
                 reopened_database.close()
+
+
+class TestAvailabilityCRUD(unittest.TestCase):
+    def setUp(self):
+        self.database = database_module(db_path=":memory:")
+
+    def tearDown(self):
+        self.database.close()
+
+    def create_member(self, user_name="Alex", room_name="Game Night"):
+        user_id = self.database.save_user(user_name, 0)
+        room_id = self.database.save_room(room_name, "GAMENIGHT")
+        self.database.add_room_member(user_id, room_id)
+        return user_id, room_id
+
+    def test_save_and_get_availability_uses_utc_iso_strings(self):
+        user_id, room_id = self.create_member()
+
+        availability_id = self.database.save_availability(
+            user_id,
+            room_id,
+            "Monday",
+            datetime(2026, 11, 30, 18, 0),
+            datetime(2026, 11, 30, 20, 0),
+        )
+
+        self.assertEqual(
+            self.database.get_availability(user_id, room_id),
+            [{
+                "availabilityId": availability_id,
+                "userID": user_id,
+                "roomId": room_id,
+                "dayOfWeek": "Monday",
+                "startTime": "2026-11-30T18:00:00+00:00",
+                "endTime": "2026-11-30T20:00:00+00:00",
+            }],
+        )
+
+    def test_get_available_times_groups_ranges_by_user_for_room(self):
+        first_user_id, room_id = self.create_member()
+        second_user_id = self.database.save_user("Sam", 0)
+        self.database.add_room_member(second_user_id, room_id)
+        self.database.save_availability(
+            first_user_id,
+            room_id,
+            "Monday",
+            "2026-11-30T18:00:00+00:00",
+            "2026-11-30T20:00:00+00:00",
+        )
+        self.database.save_availability(
+            second_user_id,
+            room_id,
+            "Monday",
+            "2026-11-30T19:00:00+00:00",
+            "2026-11-30T21:00:00+00:00",
+        )
+
+        self.assertEqual(
+            self.database.get_available_times(room_id),
+            {
+                first_user_id: [
+                    ("2026-11-30T18:00:00+00:00",
+                     "2026-11-30T20:00:00+00:00"),
+                ],
+                second_user_id: [
+                    ("2026-11-30T19:00:00+00:00",
+                     "2026-11-30T21:00:00+00:00"),
+                ],
+            },
+        )
+
+    def test_availability_is_isolated_by_room(self):
+        user_id, room_id = self.create_member()
+        other_room_id = self.database.save_room("Board Games", "BOARD")
+        self.database.add_room_member(user_id, other_room_id)
+        self.database.save_availability(
+            user_id,
+            room_id,
+            "Monday",
+            "2026-11-30T18:00:00+00:00",
+            "2026-11-30T19:00:00+00:00",
+        )
+
+        self.assertEqual(
+            self.database.get_available_times(room_id),
+            {
+                user_id: [
+                    ("2026-11-30T18:00:00+00:00",
+                     "2026-11-30T19:00:00+00:00"),
+                ],
+            },
+        )
+        self.assertEqual(self.database.get_available_times(other_room_id), {})
 
 
 class TestRoomCRUD(unittest.TestCase):

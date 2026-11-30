@@ -1,5 +1,6 @@
 import sqlite3
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -204,6 +205,107 @@ class Database:
         ).fetchone()
 
         return row is not None
+
+    @staticmethod
+    def _normalize_utc(value):
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            if not value.strip():
+                raise ValueError("Availability times cannot be empty.")
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        else:
+            raise TypeError("Availability times must be datetime objects or ISO 8601 strings.")
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        else:
+            parsed = parsed.astimezone(timezone.utc)
+
+        return parsed.isoformat(timespec="seconds")
+
+    def save_availability(
+        self,
+        user_id,
+        room_id,
+        day_of_week,
+        start_time,
+        end_time,
+    ):
+        weekdays = {
+            "Monday", "Tuesday", "Wednesday", "Thursday",
+            "Friday", "Saturday", "Sunday",
+        }
+
+        if start_time is None or end_time is None:
+            raise ValueError("Start and end times are required.")
+
+        start_text = self._normalize_utc(start_time)
+        end_text = self._normalize_utc(end_time)
+        if start_text >= end_text:
+            raise ValueError("Availability end time must follow start time.")
+        if day_of_week is None:
+            start_datetime = datetime.fromisoformat(start_text)
+            day_of_week = start_datetime.strftime("%A")
+        elif isinstance(day_of_week, str):
+            day_of_week = day_of_week.strip().title()
+        else:
+            raise ValueError("day_of_week must be a string.")
+        if day_of_week not in weekdays:
+            raise ValueError("day_of_week is invalid.")
+
+        try:
+            cursor = self.connection.execute(
+                "INSERT INTO Availability "
+                "(userID, roomId, dayOfWeek, startTime, endTime) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, room_id, day_of_week, start_text, end_text),
+            )
+            self.connection.commit()
+        except sqlite3.Error:
+            self.connection.rollback()
+            raise
+
+        return cursor.lastrowid
+
+    def get_availability(self, user_id, room_id):
+        rows = self.connection.execute(
+            "SELECT availabilityId, userID, roomId, dayOfWeek, "
+            "startTime, endTime "
+            "FROM Availability "
+            "WHERE userID = ? AND roomId = ? "
+            "ORDER BY startTime, availabilityId",
+            (user_id, room_id),
+        ).fetchall()
+
+        return [
+            {
+                "availabilityId": row["availabilityId"],
+                "userID": row["userID"],
+                "roomId": row["roomId"],
+                "dayOfWeek": row["dayOfWeek"],
+                "startTime": row["startTime"],
+                "endTime": row["endTime"],
+            }
+            for row in rows
+        ]
+
+    def get_available_times(self, room_id):
+        rows = self.connection.execute(
+            "SELECT userID, startTime, endTime "
+            "FROM Availability "
+            "WHERE roomId = ? "
+            "ORDER BY userID, startTime, availabilityId",
+            (room_id,),
+        ).fetchall()
+
+        available_times = {}
+        for row in rows:
+            available_times.setdefault(row["userID"], []).append(
+                (row["startTime"], row["endTime"])
+            )
+
+        return available_times
 
     def close(self):
         self.connection.close()
