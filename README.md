@@ -8,13 +8,21 @@ FreePlay helps players find the best time to play together based on their availa
 - Git
 - pip
 
+
 ## How to Run
 
-Run these commands in the terminal:
+Clone the repository:
 
 ```sh
 git clone https://github.com/BodaciousB/FreePlay.git
 cd FreePlay
+```
+
+### Mac / Linux
+
+Run these commands in the terminal:
+
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -22,9 +30,21 @@ export FREEPLAY_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex
 python -m flask --app 'FreePlayUI/FreePlayUI.py:create_app' run
 ```
 
+### Windows
+
+Run these commands in PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:FREEPLAY_SECRET_KEY = (.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))")
+.\.venv\Scripts\python.exe -m flask --app "FreePlayUI/FreePlayUI.py:create_app" run
+```
+
 Open http://127.0.0.1:5000 in your browser.
 
 Keep the terminal open while using the website. Do not share or commit the secret key.
+
 
 ## View Best Time to Play
 
