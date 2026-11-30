@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Rooms - FreePlay</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <main class="content">
+        <h1>Rooms</h1>
+        <p>Welcome, {{ userName }}.</p>
+        <form action="{{ url_for('logout') }}" method="post">
+            <button type="submit">Log out</button>
+        </form>
+        {% if error_message %}
+        <p role="alert">{{ error_message }}</p>
+        {% endif %}
+
+        <h2>Create Room</h2>
+        <form action="/rooms/create" method="post">
+            <label for="room_name">Room name</label>
+            <input id="room_name" name="room_name" type="text">
+            <button type="submit">Create Room</button>
+        </form>
+
+        <h2>Join Room</h2>
+        <form action="/rooms/join" method="post">
+            <label for="room_code">Room code</label>
+            <input id="room_code" name="room_code" type="text">
+            <button type="submit">Join Room</button>
+        </form>
+    </main>
+</body>
+</html>

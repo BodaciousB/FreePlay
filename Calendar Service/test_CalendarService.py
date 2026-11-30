@@ -1,6 +1,8 @@
 import unittest
 from datetime import datetime
-from CalendarService import Availability, Room, User
+from CalendarService import Availability, CalendarService, Room, User
+from CalendarRepository.CalendarRepository import CalendarRepository
+from Database import Database
 
 
 class FakeMatchingService:
@@ -9,8 +11,8 @@ class FakeMatchingService:
         self.error = error
         self.roomIds = []
 
-    def calculateBestTime(self, roomId):
-        self.roomIds.append(roomId)
+    def find_match(self, room_id):
+        self.roomIds.append(room_id)
         if self.error is not None:
             raise self.error
         return self.result
@@ -382,6 +384,94 @@ class TestRoom(unittest.TestCase):
         self.assertEqual(
             self.room.getPlayersWithoutAvailability(),
             [firstUser, thirdUser],
+        )
+
+
+class TestCalendarServiceIntegration(unittest.TestCase):
+    def setUp(self):
+        self.database = Database(db_path=":memory:")
+        self.addCleanup(self.database.close)
+        self.calendarService = CalendarService(
+            CalendarRepository(self.database),
+        )
+
+    def test_user_room_availability_matching_and_missing_members(self):
+        user = self.calendarService.getOrCreateUser("Alex")
+        self.assertEqual(user.userID, self.calendarService.getOrCreateUser(
+            "alex"
+        ).userID)
+
+        room = self.calendarService.createRoom(user.userID, "Game Night")
+        secondUser = self.calendarService.getOrCreateUser("Sam")
+        joinedRoom = self.calendarService.joinRoom(
+            secondUser.userID,
+            room.roomCode,
+        )
+        self.assertEqual(joinedRoom.roomId, room.roomId)
+
+        firstAvailability = Availability(
+            "Monday",
+            datetime.fromisoformat("2026-11-30T18:00:00+00:00"),
+            datetime.fromisoformat("2026-11-30T20:00:00+00:00"),
+            room.roomId,
+        )
+        self.calendarService.saveAvailability(user.userID, firstAvailability)
+
+        loadedRoom = self.calendarService.getRoomForMember(
+            secondUser.userID,
+            room.roomCode,
+        )
+        self.assertEqual(
+            loadedRoom.getPlayersWithoutAvailability(),
+            [loadedRoom.members[1]],
+        )
+        retrievedAvailability = self.calendarService.getAvailability(
+            user.userID,
+            room.roomId,
+        )
+        self.assertEqual(len(retrievedAvailability), 1)
+        self.assertEqual(
+            (
+                retrievedAvailability[0].dayOfWeek,
+                retrievedAvailability[0].startTime.isoformat(),
+                retrievedAvailability[0].endTime.isoformat(),
+                retrievedAvailability[0].roomId,
+            ),
+            (
+                "Monday",
+                "2026-11-30T18:00:00+00:00",
+                "2026-11-30T20:00:00+00:00",
+                room.roomId,
+            ),
+        )
+
+        self.calendarService.saveAvailability(
+            secondUser.userID,
+            Availability(
+                "Monday",
+                datetime.fromisoformat("2026-11-30T19:00:00+00:00"),
+                datetime.fromisoformat("2026-11-30T21:00:00+00:00"),
+                room.roomId,
+            ),
+        )
+        loadedRoom = self.calendarService.getRoomForMember(
+            secondUser.userID,
+            room.roomCode,
+        )
+        self.assertEqual(loadedRoom.getPlayersWithoutAvailability(), [])
+        match = loadedRoom.calculateBestTime()
+        self.assertEqual(
+            match.get_best_time(),
+            "2026-11-30 19:00:00+00:00 - 2026-11-30 20:00:00+00:00",
+        )
+        self.assertEqual(match.get_available_player_count(), 2)
+
+    def test_room_lookup_and_join_reject_unknown_or_nonmember_rooms(self):
+        user = self.calendarService.getOrCreateUser("Alex")
+
+        self.assertIsNone(self.calendarService.joinRoom(user.userID, "MISSING"))
+        self.assertIsNone(
+            self.calendarService.getRoomForMember(user.userID, "MISSING")
         )
 
 

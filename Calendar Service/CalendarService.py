@@ -1,4 +1,8 @@
+import uuid
 from datetime import datetime
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
 
 class Availability:
     def __init__(self, dayOfWeek, startTime, endTime, roomId):
@@ -56,7 +60,7 @@ class Room:
         if self.matchingService is None:
             raise ValueError("MatchingService is not configured.")
 
-        return self.matchingService.calculateBestTime(self.roomId)
+        return self.matchingService.find_match(self.roomId)
 
     def addMember(self, user):
         if not isinstance(user, User):
@@ -84,3 +88,109 @@ class Room:
                 playersWithoutAvailability.append(member)
 
         return playersWithoutAvailability
+
+
+class CalendarService:
+    def __init__(self, calendarRepository=None, matchingService=None):
+        if calendarRepository is None:
+            from CalendarRepository.CalendarRepository import CalendarRepository
+            calendarRepository = CalendarRepository()
+        self.calendarRepository = calendarRepository
+
+        if matchingService is None:
+            matching_path = (
+                Path(__file__).resolve().parents[1]
+                / "Matching Service"
+                / "MatchingService.py"
+            )
+            spec = spec_from_file_location(
+                "freeplay_matching_service",
+                matching_path,
+            )
+            if spec is None or spec.loader is None:
+                raise ImportError(
+                    f"Cannot load MatchingService from {matching_path}"
+                )
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            matchingService = module.MatchingService(calendarRepository)
+        self.matchingService = matchingService
+        self.database = calendarRepository.database
+
+    def getOrCreateUser(self, userName):
+        user_data = self.database.get_user(user_name=userName)
+        if user_data is None:
+            user_id = self.database.save_user(userName, 0)
+            user_data = self.database.get_user(user_id=user_id)
+
+        return User(
+            user_data["userID"],
+            user_data["userName"],
+            user_data["timeZone"],
+        )
+
+    def createRoom(self, userID, roomName):
+        roomCode = uuid.uuid4().hex[:8].upper()
+        roomId = self.database.save_room(roomName, roomCode)
+        self.database.add_room_member(userID, roomId)
+        return self.getRoomForMember(userID, roomCode)
+
+    def joinRoom(self, userID, roomCode):
+        room_data = self.database.get_room(room_code=roomCode)
+        if room_data is None:
+            return None
+
+        self.database.add_room_member(userID, room_data["roomId"])
+        return self.getRoomForMember(userID, roomCode)
+
+    def getRoomForMember(self, userID, roomCode):
+        room_data = self.database.get_room(room_code=roomCode)
+        if room_data is None or not self.database.is_room_member(
+            userID,
+            room_data["roomId"],
+        ):
+            return None
+
+        room = Room(
+            room_data["roomId"],
+            room_data["roomName"],
+            room_data["roomCode"],
+            self.matchingService,
+        )
+        for member_data in self.database.get_room_members(room.roomId):
+            member = User(
+                member_data["userID"],
+                member_data["userName"],
+                member_data["timeZone"],
+            )
+            for availability in self.getAvailability(
+                member.userID,
+                room.roomId,
+            ):
+                member.addAvailability(availability)
+            room.addMember(member)
+
+        return room
+
+    def saveAvailability(self, userID, availability):
+        if not isinstance(availability, Availability):
+            raise TypeError("availability must be an Availability object.")
+
+        return self.database.save_availability(
+            userID,
+            availability.roomId,
+            availability.dayOfWeek,
+            availability.startTime,
+            availability.endTime,
+        )
+
+    def getAvailability(self, userID, roomId):
+        return [
+            Availability(
+                row["dayOfWeek"],
+                datetime.fromisoformat(row["startTime"]),
+                datetime.fromisoformat(row["endTime"]),
+                row["roomId"],
+            )
+            for row in self.database.get_availability(userID, roomId)
+        ]
