@@ -622,5 +622,132 @@ with patch.object(sqlite3, "connect") as connect:
             connection.execute("SELECT 1")
 
 
+class TestUserCRUD(unittest.TestCase):
+    def setUp(self):
+        self.database = database_module(db_path=":memory:")
+
+    def tearDown(self):
+        self.database.close()
+
+    def test_save_user_and_get_user_by_id(self):
+        user_id = self.database.save_user("Alex", -7)
+
+        self.assertEqual(
+            self.database.get_user(user_id=user_id),
+            {
+                "userID": user_id,
+                "userName": "Alex",
+                "timeZone": -7,
+            },
+        )
+
+    def test_get_user_by_username(self):
+        user_id = self.database.save_user("Sam", 8)
+
+        self.assertEqual(
+            self.database.get_user(user_name="Sam"),
+            {
+                "userID": user_id,
+                "userName": "Sam",
+                "timeZone": 8,
+            },
+        )
+
+    def test_username_lookup_is_case_insensitive(self):
+        user_id = self.database.save_user("Jordan", 1)
+
+        user = self.database.get_user(user_name="jOrDaN")
+
+        self.assertEqual(user["userID"], user_id)
+        self.assertEqual(user["userName"], "Jordan")
+
+    def test_get_user_returns_none_for_missing_user(self):
+        self.assertIsNone(self.database.get_user(user_id=999))
+        self.assertIsNone(self.database.get_user(user_name="Missing"))
+
+    def test_get_user_requires_exactly_one_lookup_argument(self):
+        with self.assertRaises(ValueError):
+            self.database.get_user()
+
+        with self.assertRaises(ValueError):
+            self.database.get_user(user_id=1, user_name="Alex")
+
+    def test_duplicate_usernames_are_rejected_without_overwriting(self):
+        user_id = self.database.save_user("Alex", -7)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_user("Alex", 8)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_user("aLeX", 8)
+
+        self.assertEqual(
+            self.database.get_user(user_id=user_id),
+            {
+                "userID": user_id,
+                "userName": "Alex",
+                "timeZone": -7,
+            },
+        )
+
+    def test_empty_and_whitespace_usernames_are_rejected(self):
+        for user_name in ("", "   "):
+            with self.subTest(user_name=user_name):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.database.save_user(user_name, 0)
+
+    def test_sql_injection_shaped_username_is_stored_as_literal_data(self):
+        user_name = "O'Reilly'); DROP TABLE Users; --"
+        user_id = self.database.save_user(user_name, 0)
+
+        self.assertEqual(
+            self.database.get_user(user_name=user_name),
+            {
+                "userID": user_id,
+                "userName": user_name,
+                "timeZone": 0,
+            },
+        )
+        table = self.database.connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = ? AND name = ?",
+            ("table", "Users"),
+        ).fetchone()
+        self.assertEqual(table["name"], "Users")
+
+    def test_database_remains_usable_after_failed_insert(self):
+        self.database.save_user("Alex", -7)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.save_user("Alex", 8)
+
+        user_id = self.database.save_user("Sam", 8)
+        self.assertEqual(
+            self.database.get_user(user_id=user_id)["userName"],
+            "Sam",
+        )
+
+    def test_user_persists_after_reopening_temporary_database(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "users.db"
+            database = database_module(db_path=db_path)
+            try:
+                user_id = database.save_user("Taylor", 2)
+            finally:
+                database.close()
+
+            reopened_database = database_module(db_path=db_path)
+            try:
+                self.assertEqual(
+                    reopened_database.get_user(user_id=user_id),
+                    {
+                        "userID": user_id,
+                        "userName": "Taylor",
+                        "timeZone": 2,
+                    },
+                )
+            finally:
+                reopened_database.close()
+
+
 if __name__ == "__main__":
     unittest.main()

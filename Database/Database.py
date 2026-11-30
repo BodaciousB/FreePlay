@@ -79,5 +79,44 @@ class Database:
     def initialize_database(connection):
         initialize_database(connection)
 
+    def get_user(self, user_id=None, *, user_name=None):
+        if (user_id is None) == (user_name is None):
+            raise ValueError("Provide exactly one of user_id or user_name.")
+
+        if user_id is not None:
+            row = self.connection.execute(
+                "SELECT userID, userName, timeZone FROM Users "
+                "WHERE userID = ?",
+                (user_id,),
+            ).fetchone()
+        else:
+            row = self.connection.execute(
+                "SELECT userID, userName, timeZone FROM Users "
+                "WHERE userName = ?",
+                (user_name,),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "userID": row["userID"],
+            "userName": row["userName"],
+            "timeZone": row["timeZone"],
+        }
+
+    def save_user(self, user_name, time_zone):
+        try:
+            cursor = self.connection.execute(
+                "INSERT INTO Users (userName, timeZone) VALUES (?, ?)",
+                (user_name, time_zone),
+            )
+            self.connection.commit()
+        except sqlite3.Error:
+            self.connection.rollback()
+            raise
+
+        return cursor.lastrowid
+
     def close(self):
         self.connection.close()
