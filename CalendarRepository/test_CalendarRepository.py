@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 
-MODULE_PATH = Path(__file__).with_name("CalendarRepository")
+MODULE_PATH = Path(__file__).with_name("CalendarRepository.py")
 LOADER = SourceFileLoader("calendar_repository_module", str(MODULE_PATH))
 SPEC = spec_from_loader(LOADER.name, LOADER)
 MODULE = module_from_spec(SPEC)
