@@ -927,5 +927,148 @@ class TestRoomCRUD(unittest.TestCase):
                 reopened_database.close()
 
 
+class TestRoomMembershipCRUD(unittest.TestCase):
+    def setUp(self):
+        self.database = database_module(db_path=":memory:")
+
+    def tearDown(self):
+        self.database.close()
+
+    def create_user(self, user_name):
+        return self.database.save_user(user_name, 0)
+
+    def create_room(self, room_name, room_code):
+        return self.database.save_room(room_name, room_code)
+
+    def test_add_room_member_returns_true_and_member_data(self):
+        user_id = self.create_user("Alex")
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+
+        self.assertTrue(self.database.add_room_member(user_id, room_id))
+        self.assertEqual(
+            self.database.get_room_members(room_id),
+            [{
+                "userID": user_id,
+                "userName": "Alex",
+                "timeZone": 0,
+            }],
+        )
+
+    def test_duplicate_membership_returns_false_without_adding_a_row(self):
+        user_id = self.create_user("Alex")
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+
+        self.assertTrue(self.database.add_room_member(user_id, room_id))
+        self.assertFalse(self.database.add_room_member(user_id, room_id))
+        self.assertEqual(len(self.database.get_room_members(room_id)), 1)
+
+    def test_add_room_member_rejects_nonexistent_user(self):
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.add_room_member(999, room_id)
+
+    def test_add_room_member_rejects_nonexistent_room(self):
+        user_id = self.create_user("Alex")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.add_room_member(user_id, "missing-room")
+
+    def test_room_members_are_isolated_and_ordered_by_user_id(self):
+        first_user_id = self.create_user("Alex")
+        second_user_id = self.create_user("Sam")
+        third_user_id = self.create_user("Jordan")
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+        other_room_id = self.create_room("Board Games", "BOARDGAMES")
+
+        self.database.add_room_member(third_user_id, room_id)
+        self.database.add_room_member(first_user_id, room_id)
+        self.database.add_room_member(second_user_id, room_id)
+        self.database.add_room_member(first_user_id, other_room_id)
+
+        self.assertEqual(
+            self.database.get_room_members(room_id),
+            [
+                {
+                    "userID": first_user_id,
+                    "userName": "Alex",
+                    "timeZone": 0,
+                },
+                {
+                    "userID": second_user_id,
+                    "userName": "Sam",
+                    "timeZone": 0,
+                },
+                {
+                    "userID": third_user_id,
+                    "userName": "Jordan",
+                    "timeZone": 0,
+                },
+            ],
+        )
+
+    def test_get_room_members_returns_empty_list_for_empty_room(self):
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+
+        self.assertEqual(self.database.get_room_members(room_id), [])
+
+    def test_is_room_member_returns_true_or_false(self):
+        member_id = self.create_user("Alex")
+        nonmember_id = self.create_user("Sam")
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+        self.database.add_room_member(member_id, room_id)
+
+        self.assertTrue(self.database.is_room_member(member_id, room_id))
+        self.assertFalse(self.database.is_room_member(nonmember_id, room_id))
+        self.assertFalse(self.database.is_room_member(member_id, "other-room"))
+
+    def test_same_user_can_join_multiple_rooms(self):
+        user_id = self.create_user("Alex")
+        first_room_id = self.create_room("Game Night", "GAMENIGHT")
+        second_room_id = self.create_room("Board Games", "BOARDGAMES")
+
+        self.assertTrue(self.database.add_room_member(user_id, first_room_id))
+        self.assertTrue(self.database.add_room_member(user_id, second_room_id))
+        self.assertTrue(self.database.is_room_member(user_id, first_room_id))
+        self.assertTrue(self.database.is_room_member(user_id, second_room_id))
+
+    def test_database_remains_usable_after_failed_foreign_key_insert(self):
+        user_id = self.create_user("Alex")
+        room_id = self.create_room("Game Night", "GAMENIGHT")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.add_room_member(999, room_id)
+
+        self.assertTrue(self.database.add_room_member(user_id, room_id))
+        self.assertTrue(self.database.is_room_member(user_id, room_id))
+
+    def test_membership_persists_after_reopening_temporary_database(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "memberships.db"
+            database = database_module(db_path=db_path)
+            try:
+                user_id = database.save_user("Alex", 0)
+                room_id = database.save_room("Game Night", "GAMENIGHT")
+                database.add_room_member(user_id, room_id)
+            finally:
+                database.close()
+
+            reopened_database = database_module(db_path=db_path)
+            try:
+                self.assertEqual(
+                    reopened_database.get_room_members(room_id),
+                    [{
+                        "userID": user_id,
+                        "userName": "Alex",
+                        "timeZone": 0,
+                    }],
+                )
+                self.assertTrue(
+                    reopened_database.is_room_member(user_id, room_id)
+                )
+            finally:
+                reopened_database.close()
+
+
 if __name__ == "__main__":
     unittest.main()

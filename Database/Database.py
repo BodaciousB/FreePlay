@@ -164,5 +164,46 @@ class Database:
 
         return room_id
 
+    def add_room_member(self, user_id, room_id):
+        try:
+            cursor = self.connection.execute(
+                "INSERT INTO RoomMembers (userID, roomId) VALUES (?, ?) "
+                "ON CONFLICT(userID, roomId) DO NOTHING",
+                (user_id, room_id),
+            )
+            self.connection.commit()
+        except sqlite3.Error:
+            self.connection.rollback()
+            raise
+
+        return cursor.rowcount == 1
+
+    def get_room_members(self, room_id):
+        rows = self.connection.execute(
+            "SELECT Users.userID, Users.userName, Users.timeZone "
+            "FROM RoomMembers "
+            "JOIN Users ON RoomMembers.userID = Users.userID "
+            "WHERE RoomMembers.roomId = ? "
+            "ORDER BY Users.userID",
+            (room_id,),
+        ).fetchall()
+
+        return [
+            {
+                "userID": row["userID"],
+                "userName": row["userName"],
+                "timeZone": row["timeZone"],
+            }
+            for row in rows
+        ]
+
+    def is_room_member(self, user_id, room_id):
+        row = self.connection.execute(
+            "SELECT 1 FROM RoomMembers WHERE userID = ? AND roomId = ?",
+            (user_id, room_id),
+        ).fetchone()
+
+        return row is not None
+
     def close(self):
         self.connection.close()
