@@ -1,4 +1,8 @@
+from pathlib import Path
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from Database import Database as database_module
@@ -521,6 +525,101 @@ class TestInitializeDatabase(unittest.TestCase):
         self.assertEqual(room_count, 1)
         self.assertEqual(member_count, 1)
         self.assertEqual(availability_count, 1)
+
+
+class TestDatabaseClass(unittest.TestCase):
+    def create_database(self, db_path=":memory:"):
+        database = database_module(db_path=db_path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_package_level_import_is_database_class(self):
+        self.assertTrue(isinstance(database_module, type))
+
+    def test_database_class_can_be_constructed_with_memory_path(self):
+        database = self.create_database()
+
+        self.assertIsInstance(database.connection, sqlite3.Connection)
+
+    def test_database_class_initializes_all_existing_tables(self):
+        database = self.create_database()
+
+        rows = database.connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = ? AND name IN (?, ?, ?, ?)",
+            ("table", "Users", "Rooms", "RoomMembers", "Availability"),
+        ).fetchall()
+
+        self.assertEqual(
+            {row["name"] for row in rows},
+            {"Users", "Rooms", "RoomMembers", "Availability"},
+        )
+
+    def test_database_class_uses_injected_temporary_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "test-freeplay.db"
+            database = database_module(db_path=db_path)
+            try:
+                self.assertTrue(db_path.exists())
+                tables = database.connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = ?",
+                    ("table",),
+                ).fetchall()
+                self.assertEqual(
+                    {row["name"] for row in tables},
+                    {"Users", "Rooms", "RoomMembers", "Availability"},
+                )
+            finally:
+                database.close()
+
+    def test_importing_package_and_module_does_not_open_connection(self):
+        import_code = """
+import sqlite3
+from unittest.mock import patch
+
+with patch.object(sqlite3, "connect") as connect:
+    import Database
+    import Database.Database
+    assert not connect.called
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", import_code],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_existing_module_functions_and_imports_remain_available(self):
+        from Database.Database import (
+            get_connection as module_get_connection,
+            initialize_database as module_initialize_database,
+        )
+
+        self.assertIs(module_get_connection, get_connection)
+        self.assertTrue(callable(database_module.initialize_database))
+        self.assertTrue(callable(module_initialize_database))
+
+        connection = get_connection(":memory:")
+        self.addCleanup(connection.close)
+        database_module.initialize_database(connection)
+        module_initialize_database(connection)
+
+        row = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = ? AND name = ?",
+            ("table", "Users"),
+        ).fetchone()
+        self.assertEqual(row["name"], "Users")
+
+    def test_close_closes_the_database_connection(self):
+        database = self.create_database()
+        connection = database.connection
+
+        database.close()
+
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
 
 
 if __name__ == "__main__":

@@ -64,3 +64,20 @@ def initialize_database(connection):
         """
     )
     connection.commit()
+
+
+class Database:
+    def __init__(self, db_path=DB_PATH):
+        self.connection = get_connection(db_path)
+        initialize_database(self.connection)
+
+    @staticmethod
+    def get_connection(db_path=DB_PATH):
+        return get_connection(db_path)
+
+    @staticmethod
+    def initialize_database(connection):
+        initialize_database(connection)
+
+    def close(self):
+        self.connection.close()
