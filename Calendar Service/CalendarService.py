@@ -6,11 +6,7 @@ from pathlib import Path
 
 class Availability:
     def __init__(self, dayOfWeek, startTime, endTime, roomId):
-        if not isinstance(startTime, datetime) or not isinstance(endTime, datetime):
-            raise TypeError("Start time and end time must be datetime objects.")
-
-        if endTime <= startTime:
-            raise ValueError("Invalid time range.")
+        Availability._validateTimeRange(startTime, endTime)
 
         self.dayOfWeek = dayOfWeek
         self.startTime = startTime
@@ -18,14 +14,18 @@ class Availability:
         self.roomId = roomId
 
     def updateAvailability(self, startTime, endTime):
+        Availability._validateTimeRange(startTime, endTime)
+
+        self.startTime = startTime
+        self.endTime = endTime
+
+    @staticmethod
+    def _validateTimeRange(startTime, endTime):
         if not isinstance(startTime, datetime) or not isinstance(endTime, datetime):
             raise TypeError("Start time and end time must be datetime objects.")
 
         if endTime <= startTime:
             raise ValueError("Invalid time range.")
-
-        self.startTime = startTime
-        self.endTime = endTime
 
 
 class User:
@@ -185,12 +185,15 @@ class CalendarService:
         )
 
     def getAvailability(self, userID, roomId):
-        return [
-            Availability(
+        availabilities = []
+
+        for row in self.database.get_availability(userID, roomId):
+            availability = Availability(
                 row["dayOfWeek"],
                 datetime.fromisoformat(row["startTime"]),
                 datetime.fromisoformat(row["endTime"]),
                 row["roomId"],
             )
-            for row in self.database.get_availability(userID, roomId)
-        ]
+            availabilities.append(availability)
+
+        return availabilities
