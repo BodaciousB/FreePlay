@@ -80,7 +80,9 @@ class FakeCalendarService:
 
     def addRoom(self, room, memberIDs=()):
         self.rooms[room.roomCode.casefold()] = room
-        self.members.setdefault(room.roomId, set()).update(memberIDs)
+        if room.roomId not in self.members:
+            self.members[room.roomId] = set()
+        self.members[room.roomId].update(memberIDs)
 
     def createRoom(self, userID, roomName):
         self.room_creation_calls.append((userID, roomName))
@@ -100,7 +102,9 @@ class FakeCalendarService:
         if room is None:
             return None
 
-        self.members.setdefault(room.roomId, set()).add(userID)
+        if room.roomId not in self.members:
+            self.members[room.roomId] = set()
+        self.members[room.roomId].add(userID)
         return room
 
     def getRoomForMember(self, userID, roomCode):
@@ -114,6 +118,8 @@ class FakeCalendarService:
 
 class TestFreePlayUI(unittest.TestCase):
     def setUp(self):
+        self.calendar_service = FakeCalendarService()
+        self.room = FakeRoom("room-7", "Friday Games", "JOIN42")
         self.app = create_app()
         self.app.config["TESTING"] = True
         self.client = self.app.test_client()
@@ -173,16 +179,14 @@ class TestFreePlayUI(unittest.TestCase):
         self.assertIn(b"username", response.data.lower())
 
     def test_valid_username_is_stripped_before_service_call(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_test_client(calendar_service)
+        _, client = self.make_test_client(self.calendar_service)
 
         client.post("/", data={"username": "  Alex  "})
 
-        self.assertEqual(calendar_service.user_names, ["Alex"])
+        self.assertEqual(self.calendar_service.user_names, ["Alex"])
 
     def test_successful_login_stores_user_and_redirects_to_rooms(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_test_client(calendar_service)
+        _, client = self.make_test_client(self.calendar_service)
 
         response = client.post("/", data={"username": "Alex"})
 
@@ -193,7 +197,7 @@ class TestFreePlayUI(unittest.TestCase):
             self.assertEqual(session["userName"], "Alex")
 
     def test_logout_clears_session_and_redirects_home(self):
-        _, client = self.make_authenticated_client(FakeCalendarService())
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.post("/logout")
 
@@ -240,17 +244,16 @@ class TestFreePlayUI(unittest.TestCase):
         with client.session_transaction() as session:
             self.assertEqual(dict(session), {})
 
-    def test_login_without_secret_key_is_rejected_before_service_call(self):
-        calendar_service = FakeCalendarService()
+    def test_login_rejects_missing_secret_key(self):
         with patch.dict(os.environ, {}, clear=True):
             _, client = self.make_test_client(
-                calendar_service,
+                self.calendar_service,
                 secret_key=None,
             )
             response = client.post("/", data={"username": "Alex"})
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(calendar_service.user_names, [])
+        self.assertEqual(self.calendar_service.user_names, [])
         self.assertNotIn("Set-Cookie", response.headers)
 
     def test_explicit_secret_key_is_used(self):
@@ -260,7 +263,7 @@ class TestFreePlayUI(unittest.TestCase):
             clear=True,
         ):
             app, _ = self.make_test_client(
-                FakeCalendarService(),
+                self.calendar_service,
                 secret_key="explicit-test-key",
             )
 
@@ -273,7 +276,7 @@ class TestFreePlayUI(unittest.TestCase):
             clear=True,
         ):
             app, _ = self.make_test_client(
-                FakeCalendarService(),
+                self.calendar_service,
                 secret_key=None,
             )
 
@@ -283,7 +286,7 @@ class TestFreePlayUI(unittest.TestCase):
         )
 
     def test_rooms_page_contains_create_and_join_forms(self):
-        _, client = self.make_authenticated_client(FakeCalendarService())
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.get("/rooms")
 
@@ -295,8 +298,8 @@ class TestFreePlayUI(unittest.TestCase):
         self.assertIn(b'name="room_code"', response.data)
         self.assertIn(b'form action="/rooms/join"', response.data)
 
-    def test_unauthenticated_users_cannot_create_join_or_view_rooms(self):
-        _, client = self.make_test_client(FakeCalendarService())
+    def test_unauthenticated_room_access_redirects(self):
+        _, client = self.make_test_client(self.calendar_service)
         requests = (
             ("POST", "/rooms/create", {"room_name": "Game Night"}),
             ("POST", "/rooms/join", {"room_code": "ROOM1"}),
@@ -313,9 +316,8 @@ class TestFreePlayUI(unittest.TestCase):
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response.location, "/")
 
-    def test_empty_or_whitespace_room_names_are_rejected(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_authenticated_client(calendar_service)
+    def test_invalid_room_names_are_rejected(self):
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         for room_name in ("", "   \t "):
             with self.subTest(room_name=room_name):
@@ -327,11 +329,10 @@ class TestFreePlayUI(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(b"room name", response.data.lower())
 
-        self.assertEqual(calendar_service.room_creation_calls, [])
+        self.assertEqual(self.calendar_service.room_creation_calls, [])
 
-    def test_empty_or_whitespace_room_codes_are_rejected(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_authenticated_client(calendar_service)
+    def test_invalid_room_codes_are_rejected(self):
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         for room_code in ("", "   \t "):
             with self.subTest(room_code=room_code):
@@ -343,11 +344,10 @@ class TestFreePlayUI(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(b"room code", response.data.lower())
 
-        self.assertEqual(calendar_service.room_join_calls, [])
+        self.assertEqual(self.calendar_service.room_join_calls, [])
 
-    def test_room_creation_passes_session_user_and_trimmed_name(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_authenticated_client(calendar_service)
+    def test_room_creation_uses_session_user_and_trimmed_name(self):
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         client.post(
             "/rooms/create",
@@ -355,13 +355,12 @@ class TestFreePlayUI(unittest.TestCase):
         )
 
         self.assertEqual(
-            calendar_service.room_creation_calls,
+            self.calendar_service.room_creation_calls,
             [(42, "Game Night")],
         )
 
     def test_room_creation_redirects_using_returned_room_code(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_authenticated_client(calendar_service)
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.post(
             "/rooms/create",
@@ -369,14 +368,12 @@ class TestFreePlayUI(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        room = calendar_service.created_rooms[0]
+        room = self.calendar_service.created_rooms[0]
         self.assertEqual(response.location, f"/rooms/{room.roomCode}")
 
-    def test_room_joining_passes_session_user_and_trimmed_code(self):
-        calendar_service = FakeCalendarService()
-        room = FakeRoom("room-7", "Friday Games", "JOIN42")
-        calendar_service.addRoom(room, (7,))
-        _, client = self.make_authenticated_client(calendar_service)
+    def test_room_join_uses_session_user_and_trimmed_code(self):
+        self.calendar_service.addRoom(self.room, (7,))
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         client.post(
             "/rooms/join",
@@ -384,15 +381,13 @@ class TestFreePlayUI(unittest.TestCase):
         )
 
         self.assertEqual(
-            calendar_service.room_join_calls,
+            self.calendar_service.room_join_calls,
             [(42, "join42")],
         )
 
     def test_room_joining_redirects_using_returned_room_code(self):
-        calendar_service = FakeCalendarService()
-        room = FakeRoom("room-7", "Friday Games", "JOIN42")
-        calendar_service.addRoom(room, (7,))
-        _, client = self.make_authenticated_client(calendar_service)
+        self.calendar_service.addRoom(self.room, (7,))
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.post(
             "/rooms/join",
@@ -400,11 +395,10 @@ class TestFreePlayUI(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.location, f"/rooms/{room.roomCode}")
+        self.assertEqual(response.location, f"/rooms/{self.room.roomCode}")
 
     def test_unknown_room_code_returns_clear_not_found_message(self):
-        calendar_service = FakeCalendarService()
-        _, client = self.make_authenticated_client(calendar_service)
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.post(
             "/rooms/join",
@@ -415,11 +409,9 @@ class TestFreePlayUI(unittest.TestCase):
         self.assertIn(b"room", response.data.lower())
         self.assertIn(b"not found", response.data.lower())
 
-    def test_repeated_joining_does_not_duplicate_fake_membership(self):
-        calendar_service = FakeCalendarService()
-        room = FakeRoom("room-7", "Friday Games", "JOIN42")
-        calendar_service.addRoom(room, (7,))
-        _, client = self.make_authenticated_client(calendar_service)
+    def test_repeated_room_join_does_not_duplicate_membership(self):
+        self.calendar_service.addRoom(self.room, (7,))
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         first_response = client.post(
             "/rooms/join",
@@ -432,13 +424,14 @@ class TestFreePlayUI(unittest.TestCase):
 
         self.assertEqual(first_response.status_code, 302)
         self.assertEqual(second_response.status_code, 302)
-        self.assertEqual(calendar_service.members[room.roomId], {7, 42})
+        self.assertEqual(
+            self.calendar_service.members[self.room.roomId],
+            {7, 42},
+        )
 
     def test_room_member_can_view_room_name_and_code(self):
-        calendar_service = FakeCalendarService()
-        room = FakeRoom("room-7", "Friday Games", "JOIN42")
-        calendar_service.addRoom(room, (42,))
-        _, client = self.make_authenticated_client(calendar_service)
+        self.calendar_service.addRoom(self.room, (42,))
+        _, client = self.make_authenticated_client(self.calendar_service)
 
         response = client.get("/rooms/JOIN42")
 
@@ -447,7 +440,7 @@ class TestFreePlayUI(unittest.TestCase):
         self.assertIn(b"JOIN42", response.data)
 
     def test_nonmember_cannot_view_room_details(self):
-        calendar_service = FakeCalendarService()
+        calendar_service = self.calendar_service
         room = FakeRoom("room-7", "Private Games", "PRIVATE7")
         calendar_service.addRoom(room, (7,))
         _, client = self.make_authenticated_client(calendar_service)
@@ -461,7 +454,7 @@ class TestFreePlayUI(unittest.TestCase):
             [(42, "PRIVATE7")],
         )
 
-    def test_authenticated_room_requests_without_service_return_503(self):
+    def test_room_requests_without_service_return_503(self):
         _, client = self.make_authenticated_client()
         requests = (
             ("POST", "/rooms/create", {"room_name": "Game Night"}),
