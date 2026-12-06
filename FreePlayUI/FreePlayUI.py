@@ -71,9 +71,12 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
 
     def render_room(room, error_message=None, status=200):
         match_result = room.calculateBestTime()
-        has_availability = any(
-            member.getAvailability() for member in room.members
-        )
+        has_availability = False
+        for member in room.members:
+            if member.getAvailability():
+                has_availability = True
+                break
+
         return render_template(
             "shared_calendar.html",
             room=room,
@@ -82,6 +85,16 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
             match_result=match_result,
             has_availability=has_availability,
             missing_players=room.getPlayersWithoutAvailability(),
+            error_message=error_message,
+        ), status
+
+    def has_valid_session():
+        return "userID" in session and "userName" in session
+
+    def render_rooms_error(error_message, status):
+        return render_template(
+            "rooms.html",
+            userName=session["userName"],
             error_message=error_message,
         ), status
 
@@ -124,7 +137,7 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
 
     @app.route("/rooms")
     def rooms():
-        if "userID" not in session or "userName" not in session:
+        if not has_valid_session():
             return redirect(url_for("home"))
 
         return render_template(
@@ -134,24 +147,19 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
 
     @app.route("/rooms/create", methods=["POST"])
     def create_room():
-        if "userID" not in session or "userName" not in session:
+        if not has_valid_session():
             return redirect(url_for("home"))
 
         roomName = request.form.get("room_name", "").strip()
         if not roomName:
-            return render_template(
-                "rooms.html",
-                userName=session["userName"],
-                error_message="Please enter a room name.",
-            ), 400
+            return render_rooms_error("Please enter a room name.", 400)
 
         service = get_calendar_service()
         if service is None:
-            return render_template(
-                "rooms.html",
-                userName=session["userName"],
-                error_message="Calendar service is not configured.",
-            ), 503
+            return render_rooms_error(
+                "Calendar service is not configured.",
+                503,
+            )
 
         room = service.createRoom(session["userID"], roomName)
         return redirect(
@@ -160,32 +168,23 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
 
     @app.route("/rooms/join", methods=["POST"])
     def join_room():
-        if "userID" not in session or "userName" not in session:
+        if not has_valid_session():
             return redirect(url_for("home"))
 
         roomCode = request.form.get("room_code", "").strip()
         if not roomCode:
-            return render_template(
-                "rooms.html",
-                userName=session["userName"],
-                error_message="Please enter a room code.",
-            ), 400
+            return render_rooms_error("Please enter a room code.", 400)
 
         service = get_calendar_service()
         if service is None:
-            return render_template(
-                "rooms.html",
-                userName=session["userName"],
-                error_message="Calendar service is not configured.",
-            ), 503
+            return render_rooms_error(
+                "Calendar service is not configured.",
+                503,
+            )
 
         room = service.joinRoom(session["userID"], roomCode)
         if room is None:
-            return render_template(
-                "rooms.html",
-                userName=session["userName"],
-                error_message="Room code not found.",
-            ), 404
+            return render_rooms_error("Room code not found.", 404)
 
         return redirect(
             url_for("shared_calendar", room_code=room.roomCode)
@@ -193,7 +192,7 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
 
     @app.route("/rooms/<room_code>", methods=["GET"])
     def shared_calendar(room_code):
-        if "userID" not in session or "userName" not in session:
+        if not has_valid_session():
             return redirect(url_for("home"))
 
         service = get_calendar_service()
@@ -204,12 +203,11 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
         if room is None:
             abort(404)
 
-        response, status = render_room(room)
-        return response, status
+        return render_room(room)
 
     @app.post("/rooms/<room_code>/availability")
     def save_availability(room_code):
-        if "userID" not in session or "userName" not in session:
+        if not has_valid_session():
             return redirect(url_for("home"))
 
         service = get_calendar_service()
@@ -272,12 +270,11 @@ def create_app(calendar_service=_DEFAULT_SERVICE, secret_key=None):
                 room.roomId,
             )
         except (TypeError, ValueError):
-            response, status = render_room(
+            return render_room(
                 room,
                 "Enter a valid time range within the next seven days.",
                 400,
             )
-            return response, status
 
         service.saveAvailability(session["userID"], availability)
         return redirect(

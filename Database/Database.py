@@ -101,11 +101,7 @@ class Database:
         if row is None:
             return None
 
-        return {
-            "userID": row["userID"],
-            "userName": row["userName"],
-            "timeZone": row["timeZone"],
-        }
+        return dict(row)
 
     def save_user(self, user_name, time_zone):
         try:
@@ -140,11 +136,7 @@ class Database:
         if row is None:
             return None
 
-        return {
-            "roomId": row["roomId"],
-            "roomName": row["roomName"],
-            "roomCode": row["roomCode"],
-        }
+        return dict(row)
 
     def save_room(self, room_name, room_code, *, room_id=None):
         if room_id is None:
@@ -189,14 +181,11 @@ class Database:
             (room_id,),
         ).fetchall()
 
-        return [
-            {
-                "userID": row["userID"],
-                "userName": row["userName"],
-                "timeZone": row["timeZone"],
-            }
-            for row in rows
-        ]
+        members = []
+        for row in rows:
+            members.append(dict(row))
+
+        return members
 
     def is_room_member(self, user_id, room_id):
         row = self.connection.execute(
@@ -278,17 +267,11 @@ class Database:
             (user_id, room_id),
         ).fetchall()
 
-        return [
-            {
-                "availabilityId": row["availabilityId"],
-                "userID": row["userID"],
-                "roomId": row["roomId"],
-                "dayOfWeek": row["dayOfWeek"],
-                "startTime": row["startTime"],
-                "endTime": row["endTime"],
-            }
-            for row in rows
-        ]
+        availabilities = []
+        for row in rows:
+            availabilities.append(dict(row))
+
+        return availabilities
 
     def get_available_times(self, room_id):
         rows = self.connection.execute(
@@ -301,7 +284,10 @@ class Database:
 
         available_times = {}
         for row in rows:
-            available_times.setdefault(row["userID"], []).append(
+            user_id = row["userID"]
+            if user_id not in available_times:
+                available_times[user_id] = []
+            available_times[user_id].append(
                 (row["startTime"], row["endTime"])
             )
 
